@@ -24,7 +24,7 @@ import {
   DEFAULT_TOGGLE_SHORTCUT_DISPLAY,
   keyboardEventToShortcut,
 } from "./shortcutSettings";
-import { showToast, type ToastKind } from "./Toast";
+import { dismissToast, showToast, TOAST_DURATION_MS, type ToastKind } from "./Toast";
 import { Toaster } from "@/components/ui/sonner";
 import {
   ChevronLeft,
@@ -1027,19 +1027,26 @@ function App() {
     }
   }, []);
 
-  // 先播放收起动画，结束后再缩窗
+  // 先播放收起动画，结束后再缩窗；Tauri 下由原生窗口同步驱动毛玻璃与内容的滑出/淡出
   const onCollapsePanel = useCallback(() => {
     if (!panelOpenRef.current || isPickingRef.current || isClosingRef.current) {
       return;
     }
     isClosingRef.current = true;
     setIsPanelClosing(true);
-    closeTimerRef.current = window.setTimeout(() => {
-      closeTimerRef.current = null;
-      isClosingRef.current = false;
-      setPanelOpen(false);
-      setIsPanelClosing(false);
-    }, 220);
+    const useNativeAnim = isTauri && !captureBoot;
+    if (useNativeAnim) {
+      void invoke("animate_panel_close").catch(() => {});
+    }
+    closeTimerRef.current = window.setTimeout(
+      () => {
+        closeTimerRef.current = null;
+        isClosingRef.current = false;
+        setPanelOpen(false);
+        setIsPanelClosing(false);
+      },
+      useNativeAnim ? 175 : 220,
+    );
   }, []);
 
   // 先把壳窗拉到展开尺寸，再挂上面板。否则面板会在收起态的矮窗口里排一次，高度被 100vh 压住，窗变大后再撑开。
@@ -1267,10 +1274,17 @@ function App() {
       unlistenPanel = await listen<boolean>("set-panel-open", (event) => {
         if (event.payload) {
           cancelPendingCollapse();
+          if (panelOpenRef.current) {
+            // 收起动画没播完就再次展开，直接调用 reveal_dock 丝滑弹回
+            invoke("reveal_dock").catch((error) => {
+              console.error("显示面板失败", error);
+            });
+            return;
+          }
           requestAnimationFrame(() => {
             requestAnimationFrame(() => setPanelOpen(true));
           });
-          // 收起动画没播完就再次展开时 panelOpen 不变，上面的 effect 不会跑，这里兜住，避免窗口一直透明
+          // 兜底：若展开过程出现异常时序，确保窗口不会一直透明
           window.setTimeout(() => {
             invoke("reveal_dock").catch((error) => {
               console.error("显示面板失败", error);
@@ -1389,10 +1403,19 @@ function App() {
     void invoke("sync_dock_geometry", { expanded: false }).catch(() => {});
   }, [panelOpen]);
 
-  // 展开状态下的提示交给 sonner；展开面板时也补显还没过期的一条
+  // 展开状态下的提示交给 sonner；展开面板时也补显还没过期的一条，收起时清掉 sonner 避免残留
   useEffect(() => {
-    if (toast && panelOpen) {
-      showToast(toast.kind, toast.title, toast.message);
+    if (!panelOpen) {
+      dismissToast();
+      return;
+    }
+    if (toast) {
+      showToast(
+        toast.kind,
+        toast.title,
+        toast.message,
+        captureBoot ? Infinity : TOAST_DURATION_MS,
+      );
     }
   }, [toast, panelOpen]);
 
@@ -1400,7 +1423,10 @@ function App() {
     if (!toast || captureBoot) {
       return;
     }
-    const timer = window.setTimeout(() => setToast(null), 4200);
+    const timer = window.setTimeout(() => {
+      setToast(null);
+      dismissToast();
+    }, TOAST_DURATION_MS);
     return () => window.clearTimeout(timer);
   }, [toast]);
 
@@ -1451,7 +1477,7 @@ function App() {
       return;
     }
     const panel = panelRef.current;
-    if (!panelOpen || isPanelClosing || !panel) {
+    if (!panelOpen || !panel) {
       void invoke("sync_panel_glass", {
         x: 0,
         y: 0,
@@ -1460,6 +1486,10 @@ function App() {
         radius: 20,
         visible: false,
       }).catch(() => {});
+      return;
+    }
+    // 关闭动画期间保持底层原生毛玻璃可见且尺寸冻结，随 NSWindow 同步滑出淡出，不提前闪消失
+    if (isPanelClosing) {
       return;
     }
     let lastKey = "";
@@ -1802,9 +1832,9 @@ function App() {
       {panelOpen ? (
         <aside
           ref={panelRef}
-          className={`panel${isPanelFromBottom ? " panel--up" : ""}${
-            isPanelClosing ? " panel--closing" : ""
-          }`}
+          className={`panel${isTauri && !captureBoot ? " panel--native" : ""}${
+            isPanelFromBottom ? " panel--up" : ""
+          }${isPanelClosing ? " panel--closing" : ""}`}
           role="dialog" aria-label={t.panel}>
           <header className="chrome">
             <div className="title-wrap">
@@ -2078,7 +2108,7 @@ function App() {
       ) : null}
 
       {/* 收起时用云朵提示，展开时才挂 sonner */}
-      {panelOpen ? <Toaster duration={captureBoot ? Infinity : 4200} /> : null}
+      {panelOpen ? <Toaster duration={captureBoot ? Infinity : TOAST_DURATION_MS} /> : null}
     </div>
   );
 }

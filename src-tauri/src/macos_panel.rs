@@ -18,6 +18,16 @@ static RESULT_CLOUD_BAND: Mutex<f64> = Mutex::new(0.0);
 static DOCK_TAG_OFFSET: Mutex<Option<f64>> = Mutex::new(None);
 /// 在别的屏幕上真实点下后，下一次摆放贴到这块屏。空表示留在当前屏。
 static CLICKED_SCREEN: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
+/// 展开态窗口的最终落点（AppKit 坐标），用于展开/收起原生动画的起止点对齐。
+static EXPANDED_TARGET_FRAME: Mutex<Option<(f64, f64, f64, f64)>> = Mutex::new(None);
+/// 标记下一次 reveal_dock 需要播放展开入场动画（滑入 + 淡入）。
+static PENDING_EXPAND_ANIMATION: AtomicBool = AtomicBool::new(false);
+
+/// 展开/收起原生位移动画参数：位移不超过 `.panel` 右侧 22px 留白，避免跨屏露出。
+const EXPAND_SLIDE_OFFSET: f64 = 22.0;
+const COLLAPSE_SLIDE_OFFSET: f64 = 18.0;
+const EXPAND_ANIM_DURATION: f64 = 0.24;
+const COLLAPSE_ANIM_DURATION: f64 = 0.16;
 
 /// 收起态窗口比标签高出这一截，用来放拖拽手柄。和 CSS `.tag` 的 top 一致。
 const HANDLE_BAND: f64 = 22.0;
@@ -232,13 +242,21 @@ fn place_frame(
         ),
         NSSize::new(width.round(), height.round()),
     );
+    if expanded {
+        *lock_dock(&EXPANDED_TARGET_FRAME) = Some((
+            target.origin.x,
+            target.origin.y,
+            target.size.width,
+            target.size.height,
+        ));
+    }
     // 坐标与尺寸未变化时跳过 setFrame，避免无意义触发系统重排或与窗口管理器对抗。
     let frame_changed = (prev.origin.x - target.origin.x).abs() >= 0.5
         || (prev.origin.y - target.origin.y).abs() >= 0.5
         || (prev.size.width - target.size.width).abs() >= 0.5
         || (prev.size.height - target.size.height).abs() >= 0.5;
     if frame_changed {
-        window.setFrame_display(target, false);
+        cancel_window_animations_and_set(window, Some(target), None);
     }
     *lock_dock(&CLICKED_SCREEN) = None;
     is_from_bottom
@@ -319,23 +337,119 @@ pub fn apply_panel_open(app: &AppHandle, expanded: bool) -> Result<(), String> {
         .get_webview_window("main")
         .ok_or_else(|| "未找到主窗口".to_string())?;
 
-    // 窗口上移变大时 WebView 还在画旧内容，入口会跳一下。先整窗透明，前端挂好面板后调 reveal_dock 显示。
+    // 窗口上移变大时 WebView 还在画旧内容，入口会跳一下。先整窗透明，前端挂好面板后调 reveal_dock 播放滑入动画。
     if expanded && !was_expanded {
+        PENDING_EXPAND_ANIMATION.store(true, Ordering::SeqCst);
         set_dock_alpha(&window, 0.0)?;
-    }
-    if !expanded {
-        glass::hide_panel_glass();
-        set_dock_alpha(&window, 1.0)?;
     }
     if expanded {
         show_window_expanded(&window)?;
     } else {
+        PENDING_EXPAND_ANIMATION.store(false, Ordering::SeqCst);
+        glass::hide_panel_glass();
+        // 先缩回标签尺寸再恢复不透明，避免关闭动画（alpha=0）结束后恢复不透明时闪出一帧大面板。
         show_window_collapsed(&window)?;
+        set_dock_alpha(&window, 1.0)?;
     }
 
     let _ = app.emit("set-panel-open", expanded);
     outside_click::refresh_collapsed_cursor(&window);
     Ok(())
+}
+
+/// 立即终止窗口正在进行的原生位移动画/透明度动画，并可选设置目标 frame 或 alpha。
+fn cancel_window_animations_and_set(
+    window: &objc2_app_kit::NSWindow,
+    frame: Option<tauri_nspanel::objc2_foundation::NSRect>,
+    alpha: Option<f64>,
+) {
+    use tauri_nspanel::objc2::msg_send;
+    use tauri_nspanel::objc2::runtime::{AnyClass, AnyObject};
+
+    if let Some(ctx_cls) = AnyClass::get(c"NSAnimationContext") {
+        unsafe {
+            let _: () = msg_send![ctx_cls, beginGrouping];
+            let ctx: *mut AnyObject = msg_send![ctx_cls, currentContext];
+            if !ctx.is_null() {
+                let _: () = msg_send![ctx, setDuration: 0.0f64];
+                let _: () = msg_send![ctx, setAllowsImplicitAnimation: false];
+            }
+            let animator: *mut AnyObject = msg_send![window, animator];
+            if !animator.is_null() {
+                if let Some(target) = frame {
+                    let _: () = msg_send![animator, setFrame: target, display: false];
+                }
+                if let Some(a) = alpha {
+                    let _: () = msg_send![animator, setAlphaValue: a];
+                }
+            }
+            let _: () = msg_send![ctx_cls, endGrouping];
+        }
+    }
+    if let Some(target) = frame {
+        window.setFrame_display(target, false);
+    }
+    if let Some(a) = alpha {
+        window.setAlphaValue(a);
+    }
+}
+
+/// 使用原生 NSAnimationContext 同步驱动整窗（含底层 NSVisualEffectView 毛玻璃与 WebView）滑入/淡入或滑出/淡出。
+fn animate_window_frame_and_alpha(
+    window: &objc2_app_kit::NSWindow,
+    target: tauri_nspanel::objc2_foundation::NSRect,
+    alpha: f64,
+    duration: f64,
+    c1x: f32,
+    c1y: f32,
+    c2x: f32,
+    c2y: f32,
+) {
+    use tauri_nspanel::objc2::msg_send;
+    use tauri_nspanel::objc2::runtime::{AnyClass, AnyObject, MessageReceiver, Sel};
+
+    let Some(ctx_cls) = AnyClass::get(c"NSAnimationContext") else {
+        window.setFrame_display(target, true);
+        window.setAlphaValue(alpha);
+        return;
+    };
+    let timing: *mut AnyObject = AnyClass::get(c"CAMediaTimingFunction")
+        .map(|cls| unsafe {
+            cls.send_message(
+                Sel::register(c"functionWithControlPoints::::"),
+                (c1x, c1y, c2x, c2y),
+            )
+        })
+        .unwrap_or(std::ptr::null_mut());
+    unsafe {
+        let _: () = msg_send![ctx_cls, beginGrouping];
+        let ctx: *mut AnyObject = msg_send![ctx_cls, currentContext];
+        if !ctx.is_null() {
+            let _: () = msg_send![ctx, setDuration: duration];
+            let _: () = msg_send![ctx, setAllowsImplicitAnimation: true];
+            if !timing.is_null() {
+                let _: () = msg_send![ctx, setTimingFunction: timing];
+            }
+        }
+        let animator: *mut AnyObject = msg_send![window, animator];
+        if !animator.is_null() {
+            let _: () = msg_send![animator, setFrame: target, display: true];
+            let _: () = msg_send![animator, setAlphaValue: alpha];
+        } else {
+            window.setFrame_display(target, true);
+            window.setAlphaValue(alpha);
+        }
+        let _: () = msg_send![ctx_cls, endGrouping];
+    }
+}
+
+fn expanded_target_rect(window: &objc2_app_kit::NSWindow) -> tauri_nspanel::objc2_foundation::NSRect {
+    use tauri_nspanel::objc2_foundation::{NSPoint, NSRect, NSSize};
+    if let Some((x, y, width, height)) = *lock_dock(&EXPANDED_TARGET_FRAME) {
+        NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
+    } else {
+        window.frame()
+    }
 }
 
 fn set_dock_alpha(window: &WebviewWindow, alpha: f64) -> Result<(), String> {
@@ -344,7 +458,7 @@ fn set_dock_alpha(window: &WebviewWindow, alpha: f64) -> Result<(), String> {
         .map_err(|e| format!("无法读取窗口: {e}"))? as usize;
     let apply = move || {
         let window = unsafe { &*(ns_window as *const objc2_app_kit::NSWindow) };
-        window.setAlphaValue(alpha);
+        cancel_window_animations_and_set(window, None, Some(alpha));
     };
     if tauri_nspanel::objc2::MainThreadMarker::new().is_some() {
         apply();
@@ -356,10 +470,97 @@ fn set_dock_alpha(window: &WebviewWindow, alpha: f64) -> Result<(), String> {
 
 #[tauri::command]
 pub fn reveal_dock(app: tauri::AppHandle) -> Result<(), String> {
+    if !IS_PANEL_EXPANDED.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "未找到主窗口".to_string())?;
-    set_dock_alpha(&window, 1.0)
+    let ns_window = window
+        .ns_window()
+        .map_err(|e| format!("无法读取窗口: {e}"))? as usize;
+    let should_animate = PENDING_EXPAND_ANIMATION.swap(false, Ordering::SeqCst);
+    let apply = move || {
+        use tauri_nspanel::objc2_foundation::{NSPoint, NSRect};
+        if !IS_PANEL_EXPANDED.load(Ordering::SeqCst) {
+            return;
+        }
+        let window = unsafe { &*(ns_window as *const objc2_app_kit::NSWindow) };
+        let target = expanded_target_rect(window);
+        if should_animate {
+            let start = NSRect::new(
+                NSPoint::new((target.origin.x + EXPAND_SLIDE_OFFSET).round(), target.origin.y),
+                target.size,
+            );
+            cancel_window_animations_and_set(window, Some(start), Some(0.0));
+            animate_window_frame_and_alpha(
+                window,
+                target,
+                1.0,
+                EXPAND_ANIM_DURATION,
+                0.22,
+                1.0,
+                0.36,
+                1.0,
+            );
+        } else {
+            let current = window.frame();
+            let needs_restore = window.alphaValue() < 0.99
+                || (current.origin.x - target.origin.x).abs() >= 0.5
+                || (current.origin.y - target.origin.y).abs() >= 0.5;
+            if needs_restore {
+                animate_window_frame_and_alpha(window, target, 1.0, 0.18, 0.22, 1.0, 0.36, 1.0);
+            }
+        }
+    };
+    if tauri_nspanel::objc2::MainThreadMarker::new().is_some() {
+        apply();
+    } else {
+        dispatch2::DispatchQueue::main().exec_sync(apply);
+    }
+    Ok(())
+}
+
+/// 面板收起前播放原生滑出 + 淡出动画，让底层毛玻璃与 WebView 内容保持完全同步。
+#[tauri::command]
+pub fn animate_panel_close(app: tauri::AppHandle) -> Result<(), String> {
+    if !IS_PANEL_EXPANDED.load(Ordering::SeqCst) {
+        return Ok(());
+    }
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "未找到主窗口".to_string())?;
+    let ns_window = window
+        .ns_window()
+        .map_err(|e| format!("无法读取窗口: {e}"))? as usize;
+    let apply = move || {
+        use tauri_nspanel::objc2_foundation::{NSPoint, NSRect};
+        if !IS_PANEL_EXPANDED.load(Ordering::SeqCst) {
+            return;
+        }
+        let window = unsafe { &*(ns_window as *const objc2_app_kit::NSWindow) };
+        let base = expanded_target_rect(window);
+        let end = NSRect::new(
+            NSPoint::new((base.origin.x + COLLAPSE_SLIDE_OFFSET).round(), base.origin.y),
+            base.size,
+        );
+        animate_window_frame_and_alpha(
+            window,
+            end,
+            0.0,
+            COLLAPSE_ANIM_DURATION,
+            0.32,
+            0.0,
+            0.67,
+            0.0,
+        );
+    };
+    if tauri_nspanel::objc2::MainThreadMarker::new().is_some() {
+        apply();
+    } else {
+        dispatch2::DispatchQueue::main().exec_async(apply);
+    }
+    Ok(())
 }
 
 fn init_panel(app_handle: &AppHandle) -> Result<(), String> {
@@ -541,7 +742,12 @@ fn register_toggle_shortcut_handler(app: &AppHandle, shortcut: &str) -> Result<(
     app.global_shortcut()
         .on_shortcut(shortcut, |app, _shortcut, event| {
             if event.state == ShortcutState::Pressed {
-                let _ = apply_panel_open(app, !IS_PANEL_EXPANDED.load(Ordering::SeqCst));
+                if IS_PANEL_EXPANDED.load(Ordering::SeqCst) {
+                    // 展开态收起交由前端走完整滑出动画，结束后再缩窗。
+                    let _ = app.emit("set-panel-open", false);
+                } else {
+                    let _ = apply_panel_open(app, true);
+                }
             }
         })
         .map_err(|e| format!("快捷键无法注册（可能已被占用）：{e}"))
@@ -1546,5 +1752,23 @@ mod glass {
         } else {
             DispatchQueue::main().exec_async(apply);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tauri_nspanel::objc2::runtime::{AnyClass, AnyObject, MessageReceiver, Sel};
+
+    #[test]
+    fn timing_function_creates_non_null_instance() {
+        let cls = AnyClass::get(c"CAMediaTimingFunction")
+            .expect("CAMediaTimingFunction class should be available on macOS");
+        let timing: *mut AnyObject = unsafe {
+            cls.send_message(
+                Sel::register(c"functionWithControlPoints::::"),
+                (0.22f32, 1.0f32, 0.36f32, 1.0f32),
+            )
+        };
+        assert!(!timing.is_null());
     }
 }

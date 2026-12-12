@@ -499,11 +499,18 @@ body {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: panel-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: panel-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .panel--closing {
-  animation: panel-out 0.18s ease-in forwards;
+  animation: panel-out 0.16s ease-in forwards;
+  pointer-events: none;
+}
+
+/* Tauri macOS 原生玻璃窗由 AppKit NSAnimationContext 整窗同步驱动滑入/滑出与淡入/淡出，避免 CSS 重复叠加动画 */
+.panel--native,
+.panel--native.panel--closing {
+  animation: none;
 }
 
 /* 标签靠近屏幕底部时，面板从入口往上长，底边仍贴着标签 */
@@ -515,9 +522,11 @@ body {
 @keyframes panel-in {
   from {
     opacity: 0;
+    transform: translateX(22px);
   }
   to {
     opacity: 1;
+    transform: none;
   }
 }
 

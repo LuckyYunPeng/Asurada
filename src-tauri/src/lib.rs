@@ -99,6 +99,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             macos_panel::reveal_dock,
             #[cfg(target_os = "macos")]
+            macos_panel::animate_panel_close,
+            #[cfg(target_os = "macos")]
             macos_panel::sync_panel_glass,
             #[cfg(target_os = "macos")]
             macos_panel::set_window_appearance,
