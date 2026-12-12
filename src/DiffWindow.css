@@ -92,7 +92,8 @@
   /* 左侧给 macOS 红绿灯留位 */
   padding: 0 14px 0 92px;
   border-bottom: 1px solid var(--hairline);
-  background: var(--surface);
+  background: var(--glass-panel);
+  box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
   flex-shrink: 0;
   user-select: none;
 }
@@ -124,8 +125,8 @@
 /* 项目名、文件数、增删行字号和字体不同，按基线对齐；整组再和左边的 logo 居中 */
 .dw-name {
   display: flex;
-  align-items: baseline;
-  gap: 18px;
+  align-items: center;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -139,6 +140,7 @@
 .dw-title strong {
   font-size: 14px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -146,14 +148,18 @@
 
 .dw-branch {
   display: inline-flex;
-  /* 让分支名参与基线对齐；否则 flex 容器用图标底边当基线，文字会被顶高 */
-  align-items: baseline;
+  align-items: center;
   gap: 5px;
   max-width: 220px;
   min-width: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-pill-bg);
   color: var(--ink-2);
   font-family: var(--font-code);
-  font-size: 12px;
+  font-size: 11.5px;
+  line-height: 1.4;
   white-space: nowrap;
 }
 
@@ -180,11 +186,23 @@
   color: var(--err-fg);
 }
 
-/* 英文标签更长，开关、分段、按钮之间要留足间距才分得清分组 */
+/* 视图开关组与 Git 操作组用分隔线拉开，组内紧凑、组间分明 */
 .dw-actions {
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 14px;
+}
+
+.dw-action-group {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.dw-action-buttons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .dw-main {
@@ -199,7 +217,7 @@
   flex-direction: column;
   flex-shrink: 0;
   border-right: 1px solid var(--hairline);
-  background: var(--surface);
+  background: var(--glass-panel);
 }
 
 /* 侧栏内容跟代码一起缩放（--dw-zoom 由 ⌘+ / ⌘- 设置）；不缩放 .dw-side 本身，否则拖出来的侧栏宽度也会被放大 */
@@ -207,21 +225,68 @@
   zoom: var(--dw-zoom, 1);
 }
 
+.dw-filter-wrap {
+  margin: 10px 10px 8px;
+  padding: 0 9px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 10px;
+  border: 1px solid var(--hairline);
+  background: var(--glass-inset-bg);
+  color: var(--ink-3);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.dw-filter-wrap:focus-within {
+  border-color: var(--ring);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent);
+}
+
+.dw-filter-icon {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  opacity: 0.78;
+}
+
 .dw-filter {
-  margin: 10px;
-  padding: 6px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
+  flex: 1;
+  min-width: 0;
+  border: none;
   background: transparent;
-  color: inherit;
+  color: var(--ink);
   font: inherit;
   font-size: 12px;
   outline: none;
 }
 
-.dw-filter:focus {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 3px rgba(128, 128, 140, 0.2);
+.dw-filter::placeholder {
+  color: var(--ink-3);
+}
+
+.dw-filter-clear {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-3);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.dw-filter-clear:hover {
+  background: var(--accent);
+  color: var(--ink-strong);
 }
 
 .dw-files {
@@ -265,6 +330,7 @@
 
 .dw-files button:not(.dw-check).is-active {
   background: var(--accent-strong);
+  box-shadow: inset 0 0 0 0.5px var(--hairline);
 }
 
 .dw-files button:not(.dw-check).is-active .dw-file-base {
@@ -387,16 +453,33 @@ body.is-resizing * {
   display: flex;
 }
 
-/* 三个独立的小胶囊，之间留空；半透明磨砂，浮在代码上不显得突兀 */
+/* 悬浮毛玻璃分段胶囊，贴在代码区底部正中，克制不抢视觉 */
 .dw-zoom {
   position: absolute;
   bottom: 16px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 4;
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--panel-border);
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  box-shadow:
+    inset 0 1px 0 var(--glass-rim),
+    0 8px 24px rgba(15, 18, 34, 0.14),
+    0 2px 6px rgba(15, 18, 34, 0.08);
+}
+
+.dark .dw-zoom {
+  background: color-mix(in srgb, var(--surface) 74%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 10px 26px rgba(0, 0, 0, 0.48),
+    0 2px 6px rgba(0, 0, 0, 0.3);
 }
 
 .dw-zoom button {
@@ -404,18 +487,15 @@ body.is-resizing * {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 30px;
-  min-width: 48px;
-  padding: 0 12px;
-  border: 1px solid var(--hairline);
+  height: 28px;
+  min-width: 44px;
+  padding: 0 11px;
+  border: none;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--surface) 80%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  background: transparent;
   color: var(--ink-3);
   font: inherit;
-  font-size: 13px;
+  font-size: 12.5px;
   line-height: 1;
   cursor: pointer;
   transition: color 0.12s ease, background-color 0.12s ease;
@@ -433,14 +513,21 @@ body.is-resizing * {
 
 .dw-zoom button:not(:disabled):hover {
   color: var(--foreground);
-  background: var(--accent);
+  background: var(--glass-pill-bg);
 }
 
 .dw-zoom .dw-zoom-value {
-  min-width: 64px;
+  min-width: 58px;
   color: var(--foreground);
   font-weight: 500;
   font-variant-numeric: tabular-nums;
+  border-radius: 0;
+  border-left: 1px solid var(--hairline);
+  border-right: 1px solid var(--hairline);
+}
+
+.dw-zoom .dw-zoom-value:hover {
+  border-radius: 6px;
 }
 
 .dw-loading {
@@ -470,9 +557,18 @@ body.is-resizing * {
 .dw-file {
   margin-bottom: 14px;
   border: 1px solid var(--hairline);
-  border-radius: 10px;
+  border-radius: 12px;
   overflow: clip;
   background: var(--surface);
+  box-shadow:
+    0 2px 8px rgba(15, 18, 34, 0.04),
+    0 1px 2px rgba(15, 18, 34, 0.03);
+}
+
+.dark .dw-file {
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.24),
+    0 1px 2px rgba(0, 0, 0, 0.18);
 }
 
 .dw-open {
@@ -588,8 +684,9 @@ body.is-resizing * {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 6px 6px;
-  padding: 4px 0;
+  margin: 0 6px 8px;
+  padding: 4px 0 8px;
+  border-bottom: 1px solid var(--hairline);
   font-size: 12px;
   color: var(--ink-3);
   cursor: pointer;

@@ -54,6 +54,10 @@ pub fn run() {
         {
             builder = builder.plugin(tauri_plugin_autostart::Builder::new().build());
         }
+        #[cfg(debug_assertions)]
+        {
+            use tauri_plugin_autostart as _;
+        }
     }
 
     builder

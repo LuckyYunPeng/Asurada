@@ -133,7 +133,7 @@ const LEAD_CLASS = "mb-3.5 text-center leading-normal text-(--ink-2)";
 
 /** 设置列表的一行 */
 const SETTINGS_ROW_CLASS =
-  "flex min-h-11 w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2.5 text-left text-(--ink-2) hover:bg-accent disabled:hover:bg-transparent";
+  "flex min-h-11 w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2.5 text-left text-(--ink-2) transition-colors duration-150 hover:bg-accent/80 disabled:hover:bg-transparent";
 
 function SettingsShortcutRow({
   active,
@@ -329,8 +329,8 @@ function sortProjectIds(rows: ProjectRowState[], sort: ProjectSortEnum) {
 function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section>
-      <h3 className="mb-1 px-1 text-xs font-medium text-muted-foreground">{title}</h3>
-      <div className="flex flex-col gap-0.5 rounded-xl border bg-card p-1.5">{children}</div>
+      <h3 className="mb-1.5 px-1.5 text-[11px] font-medium tracking-wide text-muted-foreground">{title}</h3>
+      <div className="glass-card flex flex-col gap-0.5 rounded-2xl border p-1.5">{children}</div>
     </section>
   );
 }
@@ -1616,9 +1616,9 @@ function App() {
             {inMain && projectCount > 0 && !settingsOpen && topHint ? (
               <div
                 role="status"
-                className="mb-3 flex items-center gap-1.5 px-1 text-xs leading-snug text-(--risk-fg)"
+                className="mb-3 flex items-center gap-2 rounded-xl border border-(--hairline) bg-(--glass-pill-bg) px-2.5 py-2 text-xs leading-snug text-(--risk-fg)"
               >
-                <Info className="size-3.5 flex-none" aria-hidden />
+                <Info className="size-3.5 flex-none opacity-80" aria-hidden />
                 {topHint}
               </div>
             ) : null}
@@ -1718,10 +1718,10 @@ function App() {
               </div>
             ) : (
               <>
-              <label className="mb-2.5 flex h-8 items-center gap-2 rounded-lg border bg-card px-2.5 text-sm text-muted-foreground focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50">
-                <Search className="size-3.5 shrink-0" />
+              <label className="mb-2.5 flex h-8.5 items-center gap-2 rounded-xl border border-(--hairline) bg-(--glass-inset-bg) px-2.5 text-sm text-muted-foreground transition-[border-color,box-shadow,background-color] duration-150 focus-within:border-ring focus-within:bg-(--surface) focus-within:ring-3 focus-within:ring-ring/35">
+                <Search className="size-3.5 shrink-0 opacity-75" />
                 <input
-                  className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground"
+                  className="min-w-0 flex-1 bg-transparent text-[13px] text-foreground outline-none placeholder:text-muted-foreground/80"
                   placeholder={t.searchProjects}
                   aria-label={t.searchProjects}
                   value={projectQuery}
@@ -1736,11 +1736,11 @@ function App() {
                 {projectQuery ? (
                   <button
                     type="button"
-                    className="shrink-0 hover:text-foreground"
+                    className="grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
                     aria-label={t.clearSearch}
                     onClick={() => setProjectQuery("")}
                   >
-                    <X className="size-3.5" />
+                    <X className="size-3" />
                   </button>
                 ) : null}
               </label>
@@ -2203,7 +2203,7 @@ function PreflightCheckRow({
 }
 
 const GATE_CLASS = "flex flex-col items-center px-1 pt-2 pb-3 text-center";
-const CHECKS_CLASS = "mb-3.5 self-stretch rounded-xl border bg-card px-3 py-2.5 text-left";
+const CHECKS_CLASS = "glass-card mb-3.5 self-stretch rounded-2xl border px-3 py-2.5 text-left";
 
 /** 项目行状态文字与圆点的颜色 */
 const STATUS_CLASS: Record<RowKind, { text: string; pip: string }> = {
@@ -2315,10 +2315,14 @@ function ProjectRow({
   return (
     <li
       ref={rowRef}
-      className={`group/row relative grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-1.5 rounded-xl border bg-card p-3 transition-[border-color,box-shadow] ${
-        isDiffable
-          ? "cursor-pointer hover:border-ring/60 hover:bg-(--surface-2)"
-          : ""
+      className={`project-row group/row relative grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-1.5 rounded-2xl border p-3 transition-[border-color,box-shadow,background-color] duration-150 ${
+        !row.project.gitClean ? "is-dirty" : ""
+      } ${isDiffable ? "is-diffable cursor-pointer" : ""} ${
+        row.uiState === "failure"
+          ? "is-failure"
+          : row.uiState === "success"
+            ? "is-success"
+            : ""
       }${isFlashing ? " animate-[row-flash_0.7s_ease-in-out_2]" : ""}`}
       title={isDiffable ? t.viewChanges : undefined}
       onClick={(event) => void onOpenDiff(event)}
@@ -2329,7 +2333,7 @@ function ProjectRow({
       }}
     >
       <div
-        className="min-w-0 self-center truncate text-sm font-semibold text-(--ink-strong)"
+        className="min-w-0 self-center truncate text-[13.5px] font-semibold tracking-[-0.01em] text-(--ink-strong)"
         title={row.project.path}
       >
         {row.project.displayName}
@@ -2362,8 +2366,9 @@ function ProjectRow({
           <TooltipTrigger asChild>
             <span className="inline-flex">
               <Button
-                variant="outline"
+                variant={!primaryDisabled && !isPulling ? "default" : "outline"}
                 size="icon-sm"
+                className={!primaryDisabled && !isPulling ? "shadow-xs" : undefined}
                 disabled={primaryDisabled || isPulling}
                 aria-label={pres.btnBusy ? t.committing : t.commitPush}
                 onClick={() => {
@@ -2413,7 +2418,7 @@ function ProjectRow({
             <Button
               variant="outline"
               size="icon-sm"
-              className="opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
+              className="opacity-0 transition-opacity duration-150 group-focus-within/row:opacity-100 group-hover/row:opacity-100"
               aria-label={t.openFolder}
               onClick={onOpenFolder}
             >
@@ -2427,7 +2432,7 @@ function ProjectRow({
             <Button
               variant="outline"
               size="icon-sm"
-              className="opacity-0 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-destructive/10 hover:text-destructive"
+              className="opacity-0 transition-opacity duration-150 group-focus-within/row:opacity-100 group-hover/row:opacity-100 hover:bg-destructive/10 hover:text-destructive"
               aria-label={t.removeProject}
               onClick={() => setConfirmAction("remove")}
             >
@@ -2440,7 +2445,7 @@ function ProjectRow({
       )}
       {isConfirming ? (
         <div
-          className="absolute inset-0 z-2 flex items-center justify-end gap-2 rounded-[inherit] bg-(--surface)/95 px-3 text-xs text-(--ink-strong)"
+          className="animate-in fade-in-0 duration-150 absolute inset-0 z-2 flex items-center justify-end gap-2 rounded-[inherit] bg-(--panel) px-3 text-xs text-(--ink-strong) backdrop-blur-md"
           role="alertdialog"
           aria-label={confirmAction === "commit" ? t.confirmCommit : t.confirmRemove}
         >

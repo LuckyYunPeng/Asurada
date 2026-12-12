@@ -25,6 +25,8 @@ import {
   GitBranch,
   Loader2,
   RefreshCw,
+  Search,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -891,83 +893,89 @@ function DiffView({ projectId }: { projectId: string }) {
           </div>
         </div>
         <div className="dw-actions">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none">
-                <Switch checked={isColorblind} onCheckedChange={onToggleColorblind} />
-                <span>{t.colorblind}</span>
-              </label>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">{t.colorblindTip}</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground select-none">
-                {/* 存储仍沿用 asurada.diffShowTests，旧的选择不丢；开关表示「正在隐藏」 */}
-                <Switch checked={!isShowTests} onCheckedChange={onToggleShowTests} />
-                <span>
-                  {t.hideTests}
-                  {!isShowTests && testCount ? (
-                    <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[11px] font-normal">
-                      {t.hiddenCount(testCount)}
-                    </Badge>
-                  ) : null}
+          <div className="dw-action-group">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground select-none">
+                  <Switch checked={isColorblind} onCheckedChange={onToggleColorblind} />
+                  <span>{t.colorblind}</span>
+                </label>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{t.colorblindTip}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-muted-foreground transition-colors hover:text-foreground select-none">
+                  {/* 存储仍沿用 asurada.diffShowTests，旧的选择不丢；开关表示「正在隐藏」 */}
+                  <Switch checked={!isShowTests} onCheckedChange={onToggleShowTests} />
+                  <span>
+                    {t.hideTests}
+                    {!isShowTests && testCount ? (
+                      <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[11px] font-normal">
+                        {t.hiddenCount(testCount)}
+                      </Badge>
+                    ) : null}
+                  </span>
+                </label>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {t.hideTestsTip}
+              </TooltipContent>
+            </Tooltip>
+          </div>
+          <span className="dw-divider" aria-hidden />
+          <div className="dw-action-buttons">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={t.refresh}
+                  disabled={isLoading}
+                  onClick={() => void fetchDiff()}
+                >
+                  <RefreshCw className={isLoading ? "animate-spin" : undefined} />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{t.refresh}</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              {/* 禁用的按钮不响应鼠标，包一层 span 才能显示 tooltip */}
+              <TooltipTrigger asChild>
+                <span className="inline-flex">
+                  <Button
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label={isPulling ? t.pulling : t.pull}
+                    disabled={isPulling || isCommitting}
+                    onClick={() => void onPull()}
+                  >
+                    {isPulling ? <Loader2 className="animate-spin" /> : <CloudDownload />}
+                  </Button>
                 </span>
-              </label>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              {t.hideTestsTip}
-            </TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={t.refresh}
-                disabled={isLoading}
-                onClick={() => void fetchDiff()}
-              >
-                <RefreshCw className={isLoading ? "animate-spin" : undefined} />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">{t.refresh}</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            {/* 禁用的按钮不响应鼠标，包一层 span 才能显示 tooltip */}
-            <TooltipTrigger asChild>
-              <span className="inline-flex">
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label={isPulling ? t.pulling : t.pull}
-                  disabled={isPulling || isCommitting}
-                  onClick={() => void onPull()}
-                >
-                  {isPulling ? <Loader2 className="animate-spin" /> : <CloudDownload />}
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">
-              {isPulling ? t.pulling : t.pull}
-            </TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <span className="inline-flex">
-                <Button
-                  variant="outline"
-                  size="icon-sm"
-                  aria-label={commitLabel}
-                  disabled={isCommitting || isPulling || !checkedEntries.length}
-                  onClick={() => void onCommit()}
-                >
-                  {isCommitting ? <Loader2 className="animate-spin" /> : <CloudUpload />}
-                </Button>
-              </span>
-            </TooltipTrigger>
-            <TooltipContent side="bottom">{commitLabel}</TooltipContent>
-          </Tooltip>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">
+                {isPulling ? t.pulling : t.pull}
+              </TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="inline-flex">
+                  <Button
+                    variant={checkedEntries.length && !isPulling ? "default" : "outline"}
+                    size="icon-sm"
+                    className={checkedEntries.length && !isPulling ? "shadow-xs" : undefined}
+                    aria-label={commitLabel}
+                    disabled={isCommitting || isPulling || !checkedEntries.length}
+                    onClick={() => void onCommit()}
+                  >
+                    {isCommitting ? <Loader2 className="animate-spin" /> : <CloudUpload />}
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{commitLabel}</TooltipContent>
+            </Tooltip>
+          </div>
         </div>
       </header>
 
@@ -993,12 +1001,32 @@ function DiffView({ projectId }: { projectId: string }) {
       ) : (
         <div className="dw-main">
           <aside className="dw-side" style={{ width: sidebarWidth }}>
-            <input
-              className="dw-filter"
-              placeholder={t.filterFiles}
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-            />
+            <label className="dw-filter-wrap">
+              <Search className="dw-filter-icon" aria-hidden />
+              <input
+                className="dw-filter"
+                placeholder={t.filterFiles}
+                aria-label={t.filterFiles}
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && filter) {
+                    e.stopPropagation();
+                    setFilter("");
+                  }
+                }}
+              />
+              {filter ? (
+                <button
+                  type="button"
+                  className="dw-filter-clear"
+                  aria-label={t.clearSearch}
+                  onClick={() => setFilter("")}
+                >
+                  <X className="size-3" />
+                </button>
+              ) : null}
+            </label>
             {/* 和下面各行的勾选框同一列；点文字也能切换全选 */}
             <label className="dw-selected">
               <CommitCheck
