@@ -22,6 +22,8 @@ export interface IAgentList {
   current: string | null;
   /** 用户是否亲自选过 */
   isChosen: boolean;
+  /** 各 Agent 已保存的自定义模型（agentId -> model） */
+  models: Record<string, string>;
 }
 
 export interface IScannedRepo {

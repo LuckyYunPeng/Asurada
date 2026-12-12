@@ -415,10 +415,25 @@ async function saveAgent(id: string) {
   await invoke("set_agent", { id });
 }
 
+async function saveAgentModel(id: string, model: string | null) {
+  await invoke("set_agent_model", { id, model });
+}
+
+const MODEL_DEFAULT_VALUE = "__default__";
+const MODEL_CUSTOM_VALUE = "__custom__";
+
 function SettingsAgentRow({ active, skipInvoke }: { active: boolean; skipInvoke?: boolean }) {
   const [list, setList] = useState<IAgentList | null>(null);
+  const [availableModels, setAvailableModels] = useState<string[]>([]);
+  const [isLoadingModels, setIsLoadingModels] = useState(false);
+  const [isCustomEditing, setIsCustomEditing] = useState(false);
+  const [customDraft, setCustomDraft] = useState("");
   const [isTesting, setIsTesting] = useState(false);
+  const customInputRef = useRef<HTMLInputElement>(null);
   const { t } = useLanguage();
+
+  const currentAgent = list?.current ?? null;
+  const savedModel = currentAgent ? (list?.models?.[currentAgent] ?? "") : "";
 
   useEffect(() => {
     if (!active || skipInvoke || !isTauri) {
@@ -428,6 +443,45 @@ function SettingsAgentRow({ active, skipInvoke }: { active: boolean; skipInvoke?
       .then(setList)
       .catch((e) => console.error("读取 Agent 列表失败", e));
   }, [active, skipInvoke]);
+
+  // 切换 Agent 或打开设置时，后台拉取该 Agent 的可用/推荐模型
+  useEffect(() => {
+    if (!active || !currentAgent || skipInvoke || !isTauri) {
+      setAvailableModels([]);
+      setIsLoadingModels(false);
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingModels(true);
+    setAvailableModels([]);
+    void invoke<string[]>("list_agent_models", { id: currentAgent })
+      .then((models) => {
+        if (!cancelled) {
+          setAvailableModels(models);
+        }
+      })
+      .catch((e) => console.error("读取模型列表失败", e))
+      .finally(() => {
+        if (!cancelled) {
+          setIsLoadingModels(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, currentAgent, skipInvoke]);
+
+  // 切换 Agent 时同步自定义输入框草稿，收起编辑态
+  useEffect(() => {
+    setCustomDraft(savedModel);
+    setIsCustomEditing(false);
+  }, [currentAgent, savedModel]);
+
+  useEffect(() => {
+    if (isCustomEditing) {
+      customInputRef.current?.focus();
+    }
+  }, [isCustomEditing]);
 
   async function onChangeAgent(id: string) {
     try {
@@ -439,15 +493,62 @@ function SettingsAgentRow({ active, skipInvoke }: { active: boolean; skipInvoke?
     }
   }
 
-  async function onTestAgent() {
-    if (!list?.current) {
+  async function commitModel(nextModel: string | null) {
+    if (!currentAgent) {
       return;
     }
-    const name = list.agents.find((a) => a.id === list.current)?.name ?? list.current;
+    const normalized = nextModel?.trim() || null;
+    try {
+      await saveAgentModel(currentAgent, normalized);
+      setList((prev) => {
+        if (!prev) {
+          return prev;
+        }
+        const nextModels = { ...prev.models };
+        if (normalized) {
+          nextModels[currentAgent] = normalized;
+        } else {
+          delete nextModels[currentAgent];
+        }
+        return { ...prev, models: nextModels };
+      });
+      setIsCustomEditing(false);
+    } catch (e) {
+      console.error("保存模型失败", e);
+      showToast("err", t.modelSaveFailed, String(e));
+    }
+  }
+
+  function onSelectModel(value: string) {
+    if (value === MODEL_DEFAULT_VALUE) {
+      void commitModel(null);
+      return;
+    }
+    if (value === MODEL_CUSTOM_VALUE) {
+      setCustomDraft(savedModel);
+      setIsCustomEditing(true);
+      return;
+    }
+    void commitModel(value);
+  }
+
+  async function onTestAgent() {
+    if (!currentAgent) {
+      return;
+    }
+    const effectiveModel = isCustomEditing ? customDraft.trim() : savedModel;
+    if (isCustomEditing && effectiveModel !== savedModel) {
+      await commitModel(effectiveModel || null);
+    }
+    const agentName = list?.agents.find((a) => a.id === currentAgent)?.name ?? currentAgent;
+    const label = effectiveModel ? `${agentName} (${effectiveModel})` : agentName;
     setIsTesting(true);
     try {
-      await invoke("test_agent", { id: list.current });
-      showToast("ok", t.agentOk(name));
+      await invoke("test_agent", {
+        id: currentAgent,
+        model: effectiveModel || null,
+      });
+      showToast("ok", t.agentOk(label));
     } catch (e) {
       console.error("测试 Agent 失败", e);
       showToast("err", t.agentFailed, String(e));
@@ -455,23 +556,119 @@ function SettingsAgentRow({ active, skipInvoke }: { active: boolean; skipInvoke?
     setIsTesting(false);
   }
 
+  const isSavedInOptions = !!savedModel && availableModels.includes(savedModel);
+  const selectValue = isCustomEditing
+    ? MODEL_CUSTOM_VALUE
+    : savedModel
+      ? savedModel
+      : MODEL_DEFAULT_VALUE;
+
   return (
-    <div className={SETTINGS_ROW_CLASS}>
-      <span>{t.agent}</span>
-      <div className="flex items-center gap-1.5">
-        {list ? <AgentSelect list={list} onChange={(id) => void onChangeAgent(id)} /> : null}
-        <Button
-          variant="outline"
-          size="sm"
-          className="text-xs"
-          disabled={!list?.current || isTesting}
-          onClick={() => void onTestAgent()}
-        >
-          {isTesting ? <Loader2 className="animate-spin" /> : null}
-          {t.testAgent}
-        </Button>
+    <>
+      <div className={SETTINGS_ROW_CLASS}>
+        <span>{t.agent}</span>
+        <div className="flex items-center gap-1.5">
+          {list ? <AgentSelect list={list} onChange={(id) => void onChangeAgent(id)} /> : null}
+          <Button
+            variant="outline"
+            size="sm"
+            className="text-xs"
+            disabled={!currentAgent || isTesting}
+            onClick={() => void onTestAgent()}
+          >
+            {isTesting ? <Loader2 className="animate-spin" /> : null}
+            {t.testAgent}
+          </Button>
+        </div>
       </div>
-    </div>
+      {currentAgent ? (
+        <div className="flex flex-col gap-1.5 px-3 py-2 text-(--ink-2)">
+          <div className="flex items-center justify-between gap-2.5">
+            <span className="flex items-center gap-1">
+              {t.model}
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <CircleAlert className="size-3.5 text-(--ink-3)" aria-label={t.modelTip} />
+                </TooltipTrigger>
+                <TooltipContent side="top" className="max-w-[260px] whitespace-pre-wrap">
+                  {t.modelTip}
+                </TooltipContent>
+              </Tooltip>
+            </span>
+            <Select value={selectValue} onValueChange={onSelectModel}>
+              <SelectTrigger
+                size="sm"
+                className="max-w-[186px] min-w-36 text-xs"
+                aria-label={t.modelTip}
+              >
+                <span className="truncate">
+                  <SelectValue />
+                </span>
+              </SelectTrigger>
+              <SelectContent position="popper" align="end" className="max-h-60 max-w-[260px]">
+                <SelectItem value={MODEL_DEFAULT_VALUE}>{t.modelDefault}</SelectItem>
+                {savedModel && !isSavedInOptions ? (
+                  <SelectItem value={savedModel}>{savedModel}</SelectItem>
+                ) : null}
+                {availableModels.map((m) => (
+                  <SelectItem key={m} value={m}>
+                    {m}
+                  </SelectItem>
+                ))}
+                {isLoadingModels ? (
+                  <div className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-muted-foreground">
+                    <Loader2 className="size-3 animate-spin" />
+                    {t.loading}
+                  </div>
+                ) : null}
+                <SelectItem value={MODEL_CUSTOM_VALUE}>{t.modelCustom}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          {isCustomEditing ? (
+            <div className="flex items-center gap-1.5">
+              <div className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-(--hairline) bg-(--glass-inset-bg) px-2.5 focus-within:border-ring focus-within:bg-(--surface) focus-within:ring-2 focus-within:ring-ring/35">
+                <input
+                  ref={customInputRef}
+                  className="min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none placeholder:font-sans placeholder:text-muted-foreground/80"
+                  placeholder={t.modelPlaceholder}
+                  value={customDraft}
+                  onChange={(e) => setCustomDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void commitModel(customDraft);
+                    } else if (e.key === "Escape") {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setCustomDraft(savedModel);
+                      setIsCustomEditing(false);
+                    }
+                  }}
+                />
+                {customDraft ? (
+                  <button
+                    type="button"
+                    className="grid size-4 shrink-0 place-items-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+                    aria-label={t.clearSearch}
+                    onClick={() => setCustomDraft("")}
+                  >
+                    <X className="size-3" />
+                  </button>
+                ) : null}
+              </div>
+              <Button
+                size="sm"
+                className="h-8 text-xs"
+                onClick={() => void commitModel(customDraft)}
+              >
+                {t.done}
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </>
   );
 }
 

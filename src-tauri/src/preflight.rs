@@ -22,8 +22,8 @@ pub struct PreflightResult {
 }
 
 /// saved 是设置里选的 Agent id；没选过或已卸载时按默认优先级自动选
-pub fn check_environment(saved: Option<&str>) -> PreflightResult {
-    build_result(vec![check_agent(agents::resolve(saved)), check_git()])
+pub fn check_environment(saved: Option<&str>, model: Option<&str>) -> PreflightResult {
+    build_result(vec![check_agent(agents::resolve(saved), model), check_git()])
 }
 
 pub fn build_result(checks: Vec<PreflightItem>) -> PreflightResult {
@@ -61,7 +61,7 @@ fn check_label(id: &str) -> &'static str {
 }
 
 /// 真的调用一次：装了但没登录、额度用完这类问题在这里暴露，而不是等到提交时
-fn check_agent(spec: Option<&AgentSpec>) -> PreflightItem {
+fn check_agent(spec: Option<&AgentSpec>, model: Option<&str>) -> PreflightItem {
     let Some(spec) = spec else {
         return PreflightItem {
             id: CHECK_AGENT.to_string(),
@@ -69,7 +69,7 @@ fn check_agent(spec: Option<&AgentSpec>) -> PreflightItem {
             message: "没有检测到可用的 AI Agent，请安装 pi、Claude Code、Codex 等任意一个".to_string(),
         };
     };
-    match agents::run_agent(spec, agents::PROBE_PROMPT, agents::PROBE_TIMEOUT) {
+    match agents::run_agent(spec, model, agents::PROBE_PROMPT, agents::PROBE_TIMEOUT) {
         Ok(_) => PreflightItem {
             id: CHECK_AGENT.to_string(),
             ok: true,

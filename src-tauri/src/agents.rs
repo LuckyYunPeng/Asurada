@@ -12,8 +12,16 @@ pub struct AgentSpec {
     pub id: &'static str,
     pub name: &'static str,
     pub bin: &'static str,
-    pub args: &'static [&'static str],
-    /// true：提示词作为最后一个参数传（Kimi 不读 stdin）；false：从 stdin 传
+    /// 模型参数之前的参数（如子命令 exec / run 与常规选项）
+    pub args_before_model: &'static [&'static str],
+    /// 模型参数之后的参数（如 codex 末尾的 `-`、kimi 的 `-p`）
+    pub args_after_model: &'static [&'static str],
+    pub model_flag: &'static str,
+    /// 支持动态列出可用模型的 CLI 参数
+    pub list_models_args: Option<&'static [&'static str]>,
+    /// 快捷推荐的常用轻量模型（动态查不到或不支持列表命令时使用）
+    pub suggested_models: &'static [&'static str],
+    /// true：提示词作为最后一个参数传（Kimi / Cursor Agent 不读 stdin）；false：从 stdin 传
     pub is_prompt_arg: bool,
 }
 
@@ -23,7 +31,7 @@ pub const AGENTS: &[AgentSpec] = &[
         id: "pi",
         name: "pi",
         bin: "pi",
-        args: &[
+        args_before_model: &[
             "--no-session",
             "--no-extensions",
             "--no-mcp",
@@ -31,22 +39,29 @@ pub const AGENTS: &[AgentSpec] = &[
             "--no-tools",
             "--thinking",
             "off",
-            "--print",
         ],
+        args_after_model: &["--print"],
+        model_flag: "--model",
+        list_models_args: Some(&["--list-models"]),
+        suggested_models: &[],
         is_prompt_arg: false,
     },
     AgentSpec {
         id: "claude",
         name: "Claude Code",
         bin: "claude",
-        args: &["-p", "--no-session-persistence", "--tools", ""],
+        args_before_model: &["-p", "--no-session-persistence", "--tools", ""],
+        args_after_model: &[],
+        model_flag: "--model",
+        list_models_args: None,
+        suggested_models: &["haiku", "sonnet"],
         is_prompt_arg: false,
     },
     AgentSpec {
         id: "codex",
         name: "Codex",
         bin: "codex",
-        args: &[
+        args_before_model: &[
             "exec",
             "--skip-git-repo-check",
             "--ephemeral",
@@ -54,37 +69,55 @@ pub const AGENTS: &[AgentSpec] = &[
             "read-only",
             "--color",
             "never",
-            "-",
         ],
+        args_after_model: &["-"],
+        model_flag: "--model",
+        list_models_args: None,
+        suggested_models: &["gpt-5.1-codex-mini", "gpt-5-mini", "o4-mini"],
         is_prompt_arg: false,
     },
     AgentSpec {
         id: "grok",
         name: "Grok",
         bin: "grok",
-        args: &["-p", "-"],
+        args_before_model: &[],
+        args_after_model: &["-p", "-"],
+        model_flag: "--model",
+        list_models_args: None,
+        suggested_models: &["grok-3-mini", "grok-3-fast"],
         is_prompt_arg: false,
     },
     AgentSpec {
         id: "opencode",
         name: "OpenCode",
         bin: "opencode",
-        args: &["run"],
+        args_before_model: &["run"],
+        args_after_model: &[],
+        model_flag: "--model",
+        list_models_args: Some(&["models"]),
+        suggested_models: &[],
         is_prompt_arg: false,
     },
     AgentSpec {
         id: "cursor",
         name: "Cursor Agent",
         bin: "cursor-agent",
-        args: &["-p", "--output-format", "text"],
-        // shortcut: 未登录无法实测是否读 stdin，按官方用法传参数；macOS 单个参数没有长度上限
+        args_before_model: &["-p", "--output-format", "text"],
+        args_after_model: &[],
+        model_flag: "--model",
+        list_models_args: Some(&["--list-models"]),
+        suggested_models: &[],
         is_prompt_arg: true,
     },
     AgentSpec {
         id: "kimi",
         name: "Kimi",
         bin: "kimi",
-        args: &["-p"],
+        args_before_model: &[],
+        args_after_model: &["-p"],
+        model_flag: "--model",
+        list_models_args: None,
+        suggested_models: &[],
         is_prompt_arg: true,
     },
 ];
@@ -93,6 +126,7 @@ pub const AGENTS: &[AgentSpec] = &[
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
 pub const PROBE_PROMPT: &str = "只回复 OK，不要解释。";
 pub const COMMIT_TIMEOUT: Duration = Duration::from_secs(120);
+const LIST_MODELS_TIMEOUT: Duration = Duration::from_secs(6);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -140,11 +174,137 @@ fn is_executable(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
+fn build_args(spec: &AgentSpec, model: Option<&str>) -> Vec<String> {
+    let mut args: Vec<String> = spec
+        .args_before_model
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
+    if let Some(model) = model.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push(spec.model_flag.to_string());
+        args.push(model.to_string());
+    }
+    args.extend(spec.args_after_model.iter().map(|s| (*s).to_string()));
+    args
+}
+
+/// 查询该 Agent 可选的模型列表：优先调用 CLI 动态获取，失败或不支持时回退到快捷推荐列表
+pub fn list_models(spec: &AgentSpec) -> Vec<String> {
+    if let (Some(bin), Some(list_args)) = (find_bin(spec.bin), spec.list_models_args) {
+        let mut cmd = Command::new(bin);
+        cmd.args(list_args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if let Ok(RunOutcome::Completed(output)) = run_with_timeout(cmd, None, LIST_MODELS_TIMEOUT)
+        {
+            if output.status.success() {
+                let stdout = String::from_utf8_lossy(&output.stdout);
+                let parsed = parse_model_list(spec.id, &stdout);
+                if !parsed.is_empty() {
+                    return parsed;
+                }
+            }
+        }
+    }
+    spec.suggested_models
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect()
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            chars.next();
+            for next in chars.by_ref() {
+                if ('@'..='~').contains(&next) {
+                    break;
+                }
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+fn looks_like_model_token(token: &str) -> bool {
+    !token.is_empty()
+        && !token.starts_with('-')
+        && token
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '-' | '_' | '.' | ':' | '@'))
+        && token.chars().any(|c| c.is_ascii_alphanumeric())
+}
+
+fn parse_model_list(agent_id: &str, raw: &str) -> Vec<String> {
+    let clean = strip_ansi(raw);
+    let mut models = Vec::new();
+    let mut push_unique = |item: String| {
+        if !item.is_empty() && !models.contains(&item) {
+            models.push(item);
+        }
+    };
+
+    for line in clean.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty()
+            || trimmed.starts_with('#')
+            || trimmed.chars().all(|c| matches!(c, '-' | '=' | '─' | ' '))
+        {
+            continue;
+        }
+        let lower = trimmed.to_ascii_lowercase();
+        if lower.starts_with("available models")
+            || lower.starts_with("provider")
+            || lower.starts_with("model ")
+            || lower.starts_with("no models")
+            || lower.starts_with("tip:")
+        {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split_whitespace().collect();
+        if cols.is_empty() {
+            continue;
+        }
+        match agent_id {
+            // pi --list-models 常见列格式：`provider  model  context  ...`
+            "pi" => {
+                if cols.len() >= 2
+                    && looks_like_model_token(cols[0])
+                    && looks_like_model_token(cols[1])
+                    && !cols[0].contains('/')
+                {
+                    push_unique(format!("{}/{}", cols[0], cols[1]));
+                } else if looks_like_model_token(cols[0]) {
+                    push_unique(cols[0].to_string());
+                }
+            }
+            // opencode models / cursor-agent --list-models 首个有效 token 即模型 id
+            _ => {
+                let first = cols[0].trim_start_matches(['*', '•', '-']);
+                if looks_like_model_token(first) {
+                    push_unique(first.to_string());
+                }
+            }
+        }
+    }
+    models
+}
+
 /// 返回清理后的第一行输出；失败时错误信息带上 Agent 名字
-pub fn run_agent(spec: &AgentSpec, prompt: &str, timeout: Duration) -> Result<String, String> {
+pub fn run_agent(
+    spec: &AgentSpec,
+    model: Option<&str>,
+    prompt: &str,
+    timeout: Duration,
+) -> Result<String, String> {
     let bin = find_bin(spec.bin).ok_or_else(|| format!("{} 未安装或不在 PATH 中", spec.name))?;
     let mut cmd = Command::new(bin);
-    cmd.args(spec.args)
+    cmd.args(build_args(spec, model))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if spec.is_prompt_arg {
@@ -280,13 +440,62 @@ mod tests {
     }
 
     #[test]
+    fn build_args_places_model_in_correct_slot() {
+        let codex = find("codex").unwrap();
+        let codex_args = build_args(codex, Some("gpt-5-mini"));
+        assert_eq!(codex_args.first().map(String::as_str), Some("exec"));
+        assert_eq!(codex_args.last().map(String::as_str), Some("-"));
+        assert!(codex_args.windows(2).any(|w| w == ["--model", "gpt-5-mini"]));
+
+        let kimi = find("kimi").unwrap();
+        assert_eq!(build_args(kimi, Some("kimi-k2")), vec!["--model", "kimi-k2", "-p"]);
+        assert_eq!(build_args(kimi, None), vec!["-p"]);
+        assert_eq!(build_args(kimi, Some("   ")), vec!["-p"]);
+    }
+
+    #[test]
+    fn parse_model_list_handles_pi_and_opencode_output() {
+        let pi_out = "\x1b[1mprovider   model               context\x1b[0m\n--------   -----               -------\nanthropic  claude-haiku-4-5    200k\nopenai     gpt-5-mini          400k\n";
+        assert_eq!(
+            parse_model_list("pi", pi_out),
+            vec!["anthropic/claude-haiku-4-5", "openai/gpt-5-mini"]
+        );
+
+        let oc_out = "anthropic/claude-haiku-4-5\nopenai/gpt-5-mini\nanthropic/claude-haiku-4-5\n";
+        assert_eq!(
+            parse_model_list("opencode", oc_out),
+            vec!["anthropic/claude-haiku-4-5", "openai/gpt-5-mini"]
+        );
+    }
+
+    #[test]
     fn run_agent_via_stdin_and_timeout() {
         // 用 cat / sleep 模拟 Agent：stdin 原样回显、超时被杀
-        let echo = AgentSpec { id: "t", name: "T", bin: "cat", args: &[], is_prompt_arg: false };
+        let echo = AgentSpec {
+            id: "t",
+            name: "T",
+            bin: "cat",
+            args_before_model: &[],
+            args_after_model: &[],
+            model_flag: "--model",
+            list_models_args: None,
+            suggested_models: &[],
+            is_prompt_arg: false,
+        };
         let big = format!("feat: hi\n{}", "x".repeat(300_000));
-        assert_eq!(run_agent(&echo, &big, Duration::from_secs(10)).unwrap(), "feat: hi");
-        let slow = AgentSpec { id: "s", name: "S", bin: "sleep", args: &[], is_prompt_arg: true };
-        let err = run_agent(&slow, "5", Duration::from_millis(300)).unwrap_err();
+        assert_eq!(run_agent(&echo, None, &big, Duration::from_secs(10)).unwrap(), "feat: hi");
+        let slow = AgentSpec {
+            id: "s",
+            name: "S",
+            bin: "sleep",
+            args_before_model: &[],
+            args_after_model: &[],
+            model_flag: "--model",
+            list_models_args: None,
+            suggested_models: &[],
+            is_prompt_arg: true,
+        };
+        let err = run_agent(&slow, None, "5", Duration::from_millis(300)).unwrap_err();
         assert!(err.contains("没有响应"), "{err}");
     }
 }

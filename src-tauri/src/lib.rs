@@ -71,6 +71,8 @@ pub fn run() {
             commands::preflight,
             commands::list_agents,
             commands::set_agent,
+            commands::set_agent_model,
+            commands::list_agent_models,
             commands::test_agent,
             commands::run_commit_push,
             commands::prewarm_commit_messages,

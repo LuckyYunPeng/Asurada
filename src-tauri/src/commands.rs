@@ -7,11 +7,12 @@ use crate::commit_prompt;
 use crate::prewarm;
 use crate::scan;
 use crate::settings::{
-    load_agent, load_diff_window_size, save_agent, save_diff_window_size, MIN_DIFF_WINDOW_SIZE,
+    load_agent, load_agent_model, load_agent_models, load_diff_window_size, save_agent,
+    save_agent_model, save_diff_window_size, MIN_DIFF_WINDOW_SIZE,
 };
 use crate::store::{default_display_name, load_projects, save_projects, StoredProject};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
@@ -485,7 +486,14 @@ pub async fn set_diff_window_size(
 
 #[tauri::command]
 pub async fn preflight(app: tauri::AppHandle) -> Result<PreflightResult, String> {
-    Ok(preflight::check_environment(load_agent(&app_data_dir(&app)?).as_deref()))
+    let dir = app_data_dir(&app)?;
+    let saved_agent = load_agent(&dir);
+    let resolved_model = agents::resolve(saved_agent.as_deref())
+        .and_then(|spec| load_agent_model(&dir, spec.id));
+    Ok(preflight::check_environment(
+        saved_agent.as_deref(),
+        resolved_model.as_deref(),
+    ))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -496,17 +504,21 @@ pub struct AgentList {
     pub current: Option<&'static str>,
     /// 用户是否亲自选过；没选过时引导结束后先让用户选
     pub is_chosen: bool,
+    /// 各 Agent 已保存的自定义模型（agent_id -> model）
+    pub models: BTreeMap<String, String>,
 }
 
 #[tauri::command]
 pub async fn list_agents(app: tauri::AppHandle) -> Result<AgentList, String> {
     #[cfg(target_os = "macos")]
     crate::inherit_shell_path();
-    let saved = load_agent(&app_data_dir(&app)?);
+    let dir = app_data_dir(&app)?;
+    let saved = load_agent(&dir);
     Ok(AgentList {
         agents: agents::list(),
         current: agents::resolve(saved.as_deref()).map(|a| a.id),
         is_chosen: saved.is_some(),
+        models: load_agent_models(&dir),
     })
 }
 
@@ -516,11 +528,50 @@ pub async fn set_agent(app: tauri::AppHandle, id: String) -> Result<(), String> 
     save_agent(&app_data_dir(&app)?, &id)
 }
 
-/// 用指定 Agent 跑一次最短的提示词，验证能用（登录、额度、网络）
 #[tauri::command]
-pub async fn test_agent(id: String) -> Result<(), String> {
+pub async fn set_agent_model(
+    app: tauri::AppHandle,
+    id: String,
+    model: Option<String>,
+) -> Result<(), String> {
+    agents::find(&id).ok_or_else(|| format!("不支持的 Agent：{id}"))?;
+    save_agent_model(&app_data_dir(&app)?, &id, model.as_deref())
+}
+
+#[tauri::command]
+pub async fn list_agent_models(id: String) -> Result<Vec<String>, String> {
     let spec = agents::find(&id).ok_or_else(|| format!("不支持的 Agent：{id}"))?;
-    agents::run_agent(spec, agents::PROBE_PROMPT, agents::PROBE_TIMEOUT).map(|_| ())
+    tauri::async_runtime::spawn_blocking(move || agents::list_models(spec))
+        .await
+        .map_err(|e| format!("读取模型列表失败：{e}"))
+}
+
+/// 用指定 Agent（及可选模型）跑一次最短的提示词，验证能用（登录、额度、模型名、网络）
+#[tauri::command]
+pub async fn test_agent(
+    app: tauri::AppHandle,
+    id: String,
+    model: Option<String>,
+) -> Result<(), String> {
+    let spec = agents::find(&id).ok_or_else(|| format!("不支持的 Agent：{id}"))?;
+    let resolved_model = match model {
+        Some(m) => {
+            let trimmed = m.trim().to_string();
+            (!trimmed.is_empty()).then_some(trimmed)
+        }
+        None => load_agent_model(&app_data_dir(&app)?, spec.id),
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        agents::run_agent(
+            spec,
+            resolved_model.as_deref(),
+            agents::PROBE_PROMPT,
+            agents::PROBE_TIMEOUT,
+        )
+        .map(|_| ())
+    })
+    .await
+    .map_err(|e| format!("测试任务异常：{e}"))?
 }
 
 /// 正在提交的项目。主面板和 diff 窗口都能发起提交，以后端为准，两边状态才一致
@@ -620,12 +671,15 @@ fn commit_push(
         });
     }
 
-    let spec = agents::resolve(load_agent(&app_data_dir(app)?).as_deref())
+    let dir = app_data_dir(app)?;
+    let spec = agents::resolve(load_agent(&dir).as_deref())
         .ok_or_else(|| "没有可用的 AI Agent，请在设置里选择".to_string())?;
+    let model = load_agent_model(&dir, spec.id);
+    let cache_agent = format!("{}@{}", spec.id, model.as_deref().unwrap_or(""));
     let prompt = commit_prompt::build(&path, language, paths)?;
-    let commit_message = match prewarm::take(id, prewarm::key(spec.id, &prompt)) {
+    let commit_message = match prewarm::take(id, prewarm::key(&cache_agent, &prompt)) {
         Some(message) => message,
-        None => agents::run_agent(spec, &prompt, agents::COMMIT_TIMEOUT)?,
+        None => agents::run_agent(spec, model.as_deref(), &prompt, agents::COMMIT_TIMEOUT)?,
     };
     let push_output = git_add_commit_push(&path, &commit_message, paths)?;
 
@@ -640,10 +694,13 @@ fn commit_push(
 /// 前端按设置里的间隔调用（可关）：改动停下来的项目在后台预生成提交信息，见 prewarm.rs
 #[tauri::command]
 pub async fn prewarm_commit_messages(app: tauri::AppHandle, language: String) -> Result<(), String> {
-    let Some(spec) = agents::resolve(load_agent(&app_data_dir(&app)?).as_deref()) else {
+    let dir = app_data_dir(&app)?;
+    let Some(spec) = agents::resolve(load_agent(&dir).as_deref()) else {
         return Ok(());
     };
-    for project in load_projects(&app_data_dir(&app)?)? {
+    let model = load_agent_model(&dir, spec.id);
+    let cache_agent = format!("{}@{}", spec.id, model.as_deref().unwrap_or(""));
+    for project in load_projects(&dir)? {
         if get_committing_ids().contains(&project.id) {
             continue;
         }
@@ -659,11 +716,17 @@ pub async fn prewarm_commit_messages(app: tauri::AppHandle, language: String) ->
                 continue;
             }
         };
-        let hash = prewarm::key(spec.id, &prompt);
+        let hash = prewarm::key(&cache_agent, &prompt);
         // 同时只跑一个 Agent，其余项目等下个周期（should_generate 在有进行中的任务时返回 false）
         if prewarm::should_generate(&project.id, hash) {
+            let model_for_thread = model.clone();
             std::thread::spawn(move || {
-                let result = agents::run_agent(spec, &prompt, agents::COMMIT_TIMEOUT);
+                let result = agents::run_agent(
+                    spec,
+                    model_for_thread.as_deref(),
+                    &prompt,
+                    agents::COMMIT_TIMEOUT,
+                );
                 if let Err(e) = &result {
                     eprintln!("Asurada: 预生成提交信息失败 {} ({e})", project.path);
                 }

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -16,6 +17,9 @@ struct SettingsFile {
     /// 生成提交信息用的 Agent id（见 agents.rs）；没选过时按默认优先级自动选
     #[serde(default, skip_serializing_if = "Option::is_none")]
     agent: Option<String>,
+    /// 各 Agent 单独配置的模型名（agent_id -> model）；未配置表示跟随该 Agent 默认模型
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    agent_models: BTreeMap<String, String>,
 }
 
 pub fn settings_path(app_data_dir: &Path) -> PathBuf {
@@ -86,6 +90,36 @@ pub fn save_agent(app_data_dir: &Path, agent: &str) -> Result<(), String> {
     save_settings(app_data_dir, &file)
 }
 
+pub fn load_agent_models(app_data_dir: &Path) -> BTreeMap<String, String> {
+    load_settings(app_data_dir).agent_models
+}
+
+pub fn load_agent_model(app_data_dir: &Path, agent_id: &str) -> Option<String> {
+    load_settings(app_data_dir)
+        .agent_models
+        .get(agent_id)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+/// 传入 None 或空白字符串表示恢复为该 Agent 的默认模型
+pub fn save_agent_model(
+    app_data_dir: &Path,
+    agent_id: &str,
+    model: Option<&str>,
+) -> Result<(), String> {
+    let mut file = load_settings(app_data_dir);
+    match model.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(m) => {
+            file.agent_models.insert(agent_id.to_string(), m.to_string());
+        }
+        None => {
+            file.agent_models.remove(agent_id);
+        }
+    }
+    save_settings(app_data_dir, &file)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -103,6 +137,14 @@ mod tests {
         assert_eq!(load_agent(&dir), None);
         save_agent(&dir, "claude").unwrap();
         assert_eq!(load_agent(&dir).as_deref(), Some("claude"));
+        assert_eq!(load_agent_model(&dir, "claude"), None);
+        save_agent_model(&dir, "claude", Some(" haiku ")).unwrap();
+        save_agent_model(&dir, "codex", Some("gpt-5-mini")).unwrap();
+        assert_eq!(load_agent_model(&dir, "claude").as_deref(), Some("haiku"));
+        assert_eq!(load_agent_model(&dir, "codex").as_deref(), Some("gpt-5-mini"));
+        save_agent_model(&dir, "claude", Some("   ")).unwrap();
+        assert_eq!(load_agent_model(&dir, "claude"), None);
+        assert_eq!(load_agent_model(&dir, "codex").as_deref(), Some("gpt-5-mini"));
         assert_eq!(load_diff_window_size(&dir), (1200.0, 480.0));
         assert!(save_diff_window_size(&dir, f64::NAN, 800.0).is_err());
         fs::remove_dir_all(dir).unwrap();
