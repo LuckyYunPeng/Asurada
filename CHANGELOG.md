@@ -1,5 +1,17 @@
 # Changelog / 更新日志
 
+## v0.8.1（2026-12-12）
+
+### Fixes
+
+- Restored smooth slide-and-fade animations when expanding and collapsing the edge panel by driving the native macOS window (`NSAnimationContext`) directly, keeping the underlying frosted glass (`NSVisualEffectView`) and panel content perfectly synchronized.
+- Fixed push-success and other toast notifications getting stuck on screen indefinitely in the macOS floating panel by adding a deterministic auto-dismiss timer and clearing active toasts when collapsing the panel.
+
+### 修复
+
+- 修复点击悬浮按钮展开主面板缺少动画的问题：改用 macOS 原生 `NSAnimationContext` 同步驱动整窗滑入/滑出与淡入/淡出，让底层原生毛玻璃与面板内容完全同步过渡。
+- 修复推送成功等底部消息提示在悬浮面板里久久不消失的问题：为 toast 增加兜底自动关闭定时器，并在提示过期或收起面板时主动清除残留提示。
+
 ## v0.8.0（2026-12-12）
 
 ### Features
