@@ -1,5 +1,33 @@
 # Changelog / 更新日志
 
+## v0.8.0（2026-12-12）
+
+### Features
+
+- Per-agent model configuration: pick a faster, lighter model (or enter any custom model ID) for each AI agent in Settings → Commit instead of always using the agent's default model, with one-click testing.
+
+### Improvements
+
+- Native macOS frosted glass UI: upgraded the edge panel and the Diff window header/sidebar with native `NSVisualEffectView` translucency that stays synced with light/dark appearance, softened amber glass styling for ready-to-commit actions, grouped Diff toolbar controls, added a clearable file search bar, and unified the floating zoom bar into a single glass pill.
+- Cleaner menu bar: removed the top menu bar tray icon. Quit Asurada anytime from Settings → About or by right-clicking the screen-edge tag.
+
+### Fixes
+
+- Replaying the intro from Settings now shows "Done" on the final step and exits directly back to the app without re-running initial environment checks.
+
+### 新功能
+
+- 支持为每个 AI Agent 单独配置模型：在「设置 → 提交」里可为当前 Agent 选择轻量快捷模型或自定义输入任意模型名（不再强制使用 Agent 默认模型），并支持一键测试验证。
+
+### 改进
+
+- macOS 原生毛玻璃 UI 升级：主面板与差异窗口顶栏/侧栏接入原生 `NSVisualEffectView` 桌面穿透毛玻璃并跟随浅色/深色外观同步切换；优化待提交卡片与推送按钮为柔和琥珀玻璃风格；差异窗口顶栏按功能分组、文件树筛选框支持搜索图标与一键清空、底部缩放条整合为单一磨砂胶囊。
+- 精简系统菜单栏：不再显示顶部状态栏托盘图标，可随时在「设置 → 关于」底部或右键点击屏幕边缘小标签退出应用。
+
+### 修复
+
+- 从设置重看引导时，最后一步显示「完成」，点击或按 Esc 直接退出引导，不再重复走初始化环境检查。
+
 ## v0.7.3（2026-12-12）
 
 ### Fixes
