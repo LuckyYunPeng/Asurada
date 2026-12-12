@@ -1,5 +1,17 @@
 # Changelog / 更新日志
 
+## v0.7.3（2026-12-12）
+
+### Fixes
+
+- Fixed window jitter and flashing on launch by keeping the panel hidden until its macOS floating panel properties and rounded edge coordinates are applied, and skipping redundant frame updates.
+- Fixed panel height oscillation during transitions caused by transient scrollbars changing content width, and prevented rapid expand/collapse or post-drag callbacks from snapping the panel back.
+
+### 修复
+
+- 修复打开应用时窗口可能抖动或闪跳的问题：主窗口在完成 macOS 悬浮面板配置和整数坐标定位后再显示，并跳过无变化的重复定位。
+- 修复面板高度过渡时滚动条闪现导致的内容宽度跳变与高度震荡，以及快速收起/展开或拖动后延迟回调误缩窗的问题。
+
 ## v0.7.2（2026-11-07）
 
 ### Improvements
