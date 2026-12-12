@@ -814,6 +814,18 @@ function App() {
   panelOpenRef.current = panelOpen;
   const isPickingRef = useRef(false);
   const isClosingRef = useRef(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const cancelPendingCollapse = useCallback(() => {
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    if (isClosingRef.current) {
+      isClosingRef.current = false;
+      setIsPanelClosing(false);
+    }
+  }, []);
 
   // 先播放收起动画，结束后再缩窗
   const onCollapsePanel = useCallback(() => {
@@ -822,7 +834,8 @@ function App() {
     }
     isClosingRef.current = true;
     setIsPanelClosing(true);
-    window.setTimeout(() => {
+    closeTimerRef.current = window.setTimeout(() => {
+      closeTimerRef.current = null;
       isClosingRef.current = false;
       setPanelOpen(false);
       setIsPanelClosing(false);
@@ -831,6 +844,7 @@ function App() {
 
   // 先把壳窗拉到展开尺寸，再挂上面板。否则面板会在收起态的矮窗口里排一次，高度被 100vh 压住，窗变大后再撑开。
   const onExpandPanel = useCallback(() => {
+    cancelPendingCollapse();
     if (panelOpenRef.current) {
       return;
     }
@@ -844,7 +858,7 @@ function App() {
       return;
     }
     void invoke("sync_dock_geometry", { expanded: true }).then(show, show);
-  }, []);
+  }, [cancelPendingCollapse]);
 
   // 展开时 Rust 先把窗口设成透明再移动，面板画出来后再显示，避免入口跟着窗口往上跳
   useEffect(() => {
@@ -1049,6 +1063,7 @@ function App() {
     void (async () => {
       unlistenPanel = await listen<boolean>("set-panel-open", (event) => {
         if (event.payload) {
+          cancelPendingCollapse();
           requestAnimationFrame(() => {
             requestAnimationFrame(() => setPanelOpen(true));
           });
@@ -1067,7 +1082,7 @@ function App() {
     return () => {
       unlistenPanel?.();
     };
-  }, [onCollapsePanel]);
+  }, [cancelPendingCollapse, onCollapsePanel]);
 
   const onCommitPushEvent = useCallback(async (event: ICommitPushEvent) => {
     const { id, phase, result } = event;
@@ -1192,17 +1207,40 @@ function App() {
     const el = bodyInnerRef.current;
     if (!panelOpen || !el) {
       setBodyHeight(null);
+      setIsBodyScrollable(false);
       return;
     }
     const body = el.parentElement!;
-    const observer = new ResizeObserver(() => {
-      setBodyHeight(el.offsetHeight);
-      setIsBodyScrollable(body.scrollHeight > body.clientHeight + 1);
-    });
+    const panel = body.parentElement!;
+    // 仅基于内容真实高度与面板最大可用高度判断是否需要滚动条，不监听 body 过渡动画帧，
+    // 避免滚动条闪现改变宽度（6px）引发折行 → 高度变化 → 滚动条反复开关的反馈振荡。
+    const syncLayout = () => {
+      const contentHeight = Math.ceil(el.getBoundingClientRect().height);
+      const panelStyle = getComputedStyle(panel);
+      const maxPanelH = parseFloat(panelStyle.maxHeight);
+      const borderY =
+        (parseFloat(panelStyle.borderTopWidth) || 0) +
+        (parseFloat(panelStyle.borderBottomWidth) || 0);
+      const maxBodyH = Number.isFinite(maxPanelH)
+        ? Math.max(0, maxPanelH - borderY - body.offsetTop)
+        : Infinity;
+      const targetHeight = Number.isFinite(maxBodyH)
+        ? Math.min(contentHeight, Math.floor(maxBodyH))
+        : contentHeight;
+      setBodyHeight((prev) => (prev === targetHeight ? prev : targetHeight));
+      setIsBodyScrollable((prev) =>
+        prev ? contentHeight > maxBodyH - 2 : contentHeight > maxBodyH + 1,
+      );
+    };
+    const observer = new ResizeObserver(syncLayout);
     observer.observe(el);
-    observer.observe(body);
-    return () => observer.disconnect();
-  }, [panelOpen]);
+    window.addEventListener("resize", syncLayout);
+    syncLayout();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", syncLayout);
+    };
+  }, [panelOpen, loadError]);
 
   useLayoutEffect(() => {
     const el = cloudRef.current;

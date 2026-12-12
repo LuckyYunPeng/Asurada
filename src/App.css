@@ -526,9 +526,13 @@ body {
 
 .panel-body {
   flex: 0 1 auto;
-  overflow: auto;
+  overflow: hidden;
   min-height: 0;
   transition: height 0.24s ease;
+}
+
+.panel-body.is-scrollable {
+  overflow-y: auto;
 }
 
 /* 顶部留 4px，第一行控件（搜索框、排序按钮）的 3px 焦点环不会被 overflow 裁掉 */

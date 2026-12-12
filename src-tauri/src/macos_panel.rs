@@ -7,7 +7,7 @@ use tauri::{
     App, AppHandle, Emitter, LogicalSize, Manager, WebviewWindow,
 };
 use tauri_nspanel::{
-    tauri_panel, CollectionBehavior, PanelLevel, StyleMask, WebviewWindowExt,
+    tauri_panel, CollectionBehavior, ManagerExt, PanelLevel, StyleMask, WebviewWindowExt,
 };
 
 /// 选目录对话框打开时，忽略失焦和窗外点击，避免收起并重新摆放面板。
@@ -208,6 +208,7 @@ fn place_frame(
     use tauri_nspanel::objc2_foundation::{NSPoint, NSRect, NSSize};
 
     let window = unsafe { &*(ns_window as *const NSWindow) };
+    let prev = window.frame();
     let Some(screen) = screen_in_use(window, MainThreadMarker::from(window)) else {
         return false;
     };
@@ -232,16 +233,21 @@ fn place_frame(
     } else {
         (raw - PANEL_INSET - PANEL_LIFT).max(0.0)
     };
-    window.setFrame_display(
-        NSRect::new(
-            NSPoint::new(
-                visible.origin.x + visible.size.width - width,
-                work_top - top_from_work - height,
-            ),
-            NSSize::new(width, height),
+    let target = NSRect::new(
+        NSPoint::new(
+            (visible.origin.x + visible.size.width - width).round(),
+            (work_top - top_from_work - height).round(),
         ),
-        false,
+        NSSize::new(width.round(), height.round()),
     );
+    // 坐标与尺寸未变化时跳过 setFrame，避免无意义触发系统重排或与窗口管理器对抗。
+    let frame_changed = (prev.origin.x - target.origin.x).abs() >= 0.5
+        || (prev.origin.y - target.origin.y).abs() >= 0.5
+        || (prev.size.width - target.size.width).abs() >= 0.5
+        || (prev.size.height - target.size.height).abs() >= 0.5;
+    if frame_changed {
+        window.setFrame_display(target, false);
+    }
     *lock_dock(&CLICKED_SCREEN) = None;
     is_from_bottom
 }
@@ -290,7 +296,7 @@ pub(super) fn commit_dock_offset(app: &AppHandle, tag_offset: f64) {
 
 fn show_window_expanded(window: &WebviewWindow) -> Result<(), String> {
     place_dock_window(window, true)?;
-    if let Ok(panel) = window.to_panel::<AsuradaPanel>() {
+    if let Ok(panel) = window.app_handle().get_webview_panel("main") {
         panel.show_and_make_key();
     } else {
         window
@@ -305,7 +311,7 @@ fn show_window_expanded(window: &WebviewWindow) -> Result<(), String> {
 
 fn show_window_collapsed(window: &WebviewWindow) -> Result<(), String> {
     place_dock_window(window, false)?;
-    if let Ok(panel) = window.to_panel::<AsuradaPanel>() {
+    if let Ok(panel) = window.app_handle().get_webview_panel("main") {
         panel.show();
     } else {
         window
@@ -401,6 +407,13 @@ fn init_panel(app_handle: &AppHandle) -> Result<(), String> {
         let _ = emit_handle.emit("dock-blur", ());
     });
     panel.set_event_handler(Some(handler.as_ref()));
+
+    // 在首次显示前先禁用系统拖动与平铺，避免窗口管理器在首帧将其当普通窗口接管。
+    if let Ok(ns_window) = window.ns_window() {
+        outside_click::keep_off_system_drag(unsafe {
+            &*ns_window.cast::<objc2_app_kit::NSWindow>()
+        });
+    }
 
     show_window_expanded(&window)?;
 
@@ -853,15 +866,23 @@ mod outside_click {
         let Ok(ns_window) = window.ns_window() else {
             return;
         };
-        let ns_window = unsafe { &*ns_window.cast::<NSWindow>() };
-        let view = CURSOR_VIEW.load(Ordering::SeqCst);
-        if !view.is_null() {
-            ns_window.invalidateCursorRectsForView(unsafe { &*view });
-        }
-        if cursor_inside(ns_window) {
-            show_hand();
+        let ns_window = ns_window as usize;
+        let apply = move || {
+            let ns_window = unsafe { &*(ns_window as *const NSWindow) };
+            let view = CURSOR_VIEW.load(Ordering::SeqCst);
+            if !view.is_null() {
+                ns_window.invalidateCursorRectsForView(unsafe { &*view });
+            }
+            if cursor_inside(ns_window) {
+                show_hand();
+            } else {
+                release_hand();
+            }
+        };
+        if MainThreadMarker::new().is_some() {
+            apply();
         } else {
-            release_hand();
+            DispatchQueue::main().exec_async(apply);
         }
     }
 
@@ -979,7 +1000,7 @@ mod outside_click {
         install_drag(app_handle, ns_window);
     }
 
-    fn keep_off_system_drag(window: &NSWindow) {
+    pub(super) fn keep_off_system_drag(window: &NSWindow) {
         window.setMovable(false);
         window.setMovableByWindowBackground(false);
         static ADDED: AtomicBool = AtomicBool::new(false);
@@ -1059,7 +1080,10 @@ mod outside_click {
 
     fn put_frame(window: &NSWindow, x: f64, y: f64, width: f64, height: f64) {
         window.setFrame_display(
-            NSRect::new(NSPoint::new(x, y), NSSize::new(width, height)),
+            NSRect::new(
+                NSPoint::new(x.round(), y.round()),
+                NSSize::new(width.round(), height.round()),
+            ),
             false,
         );
     }
@@ -1134,6 +1158,10 @@ mod outside_click {
     fn hold_frame_later(window: &NSWindow, x: f64, y: f64, width: f64, height: f64, delay_ns: i64) {
         let window = window as *const NSWindow as usize;
         let restore = move || {
+            // 若期间已展开面板或再次开始拖动，绝不能把窗口硬缩回旧的收起尺寸。
+            if IS_PANEL_EXPANDED.load(Ordering::SeqCst) || IS_DRAGGING.load(Ordering::SeqCst) {
+                return;
+            }
             put_frame(unsafe { &*(window as *const NSWindow) }, x, y, width, height);
         };
         if delay_ns <= 0 {
@@ -1160,6 +1188,8 @@ mod outside_click {
                         show_hand();
                     } else {
                         let _ = apply_panel_open(&app_handle, true);
+                        // 展开已由原生侧处理，消费掉这次点击避免 WebView 按钮再触发一次 sync_dock_geometry。
+                        return std::ptr::null_mut();
                     }
                 }
             }
