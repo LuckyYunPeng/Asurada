@@ -962,9 +962,9 @@ function DiffView({ projectId }: { projectId: string }) {
               <TooltipTrigger asChild>
                 <span className="inline-flex">
                   <Button
-                    variant={checkedEntries.length && !isPulling ? "default" : "outline"}
+                    variant="outline"
                     size="icon-sm"
-                    className={checkedEntries.length && !isPulling ? "shadow-xs" : undefined}
+                    className={checkedEntries.length && !isPulling ? "btn-commit-ready" : undefined}
                     aria-label={commitLabel}
                     disabled={isCommitting || isPulling || !checkedEntries.length}
                     onClick={() => void onCommit()}

@@ -2480,9 +2480,9 @@ function ProjectRow({
           <TooltipTrigger asChild>
             <span className="inline-flex">
               <Button
-                variant={!primaryDisabled && !isPulling ? "default" : "outline"}
+                variant="outline"
                 size="icon-sm"
-                className={!primaryDisabled && !isPulling ? "shadow-xs" : undefined}
+                className={!primaryDisabled && !isPulling ? "btn-commit-ready" : undefined}
                 disabled={primaryDisabled || isPulling}
                 aria-label={pres.btnBusy ? t.committing : t.commitPush}
                 onClick={() => {

@@ -42,11 +42,15 @@
   --glass-pill-bg: rgba(15, 23, 42, 0.055);
   --dirty-card-bg: linear-gradient(
     180deg,
-    rgba(255, 250, 238, 0.78) 0%,
-    rgba(254, 244, 224, 0.62) 100%
+    rgba(255, 251, 242, 0.72) 0%,
+    rgba(254, 247, 232, 0.56) 100%
   );
-  --dirty-card-border: rgba(245, 158, 11, 0.34);
-  --dirty-card-hover-border: rgba(245, 158, 11, 0.54);
+  --dirty-card-border: rgba(245, 158, 11, 0.28);
+  --dirty-card-hover-border: rgba(245, 158, 11, 0.48);
+  --commit-btn-bg: rgba(245, 158, 11, 0.14);
+  --commit-btn-hover-bg: rgba(245, 158, 11, 0.22);
+  --commit-btn-border: rgba(217, 119, 6, 0.34);
+  --commit-btn-fg: #b45309;
   --err-card-border: rgba(214, 69, 69, 0.38);
   --ok-card-border: rgba(24, 154, 88, 0.38);
   --ink: #1c1c21;
@@ -876,11 +880,15 @@ body {
   --glass-pill-bg: rgba(255, 255, 255, 0.075);
   --dirty-card-bg: linear-gradient(
     180deg,
-    rgba(245, 181, 68, 0.16) 0%,
-    rgba(245, 181, 68, 0.085) 100%
+    rgba(245, 181, 68, 0.085) 0%,
+    rgba(245, 181, 68, 0.035) 100%
   );
-  --dirty-card-border: rgba(242, 181, 68, 0.36);
-  --dirty-card-hover-border: rgba(242, 181, 68, 0.58);
+  --dirty-card-border: rgba(242, 181, 68, 0.26);
+  --dirty-card-hover-border: rgba(242, 181, 68, 0.46);
+  --commit-btn-bg: rgba(242, 181, 68, 0.17);
+  --commit-btn-hover-bg: rgba(242, 181, 68, 0.27);
+  --commit-btn-border: rgba(242, 181, 68, 0.42);
+  --commit-btn-fg: #f6c768;
   --err-card-border: rgba(242, 139, 130, 0.42);
   --ok-card-border: rgba(111, 217, 155, 0.38);
   --ink: #ededf1;
@@ -1029,6 +1037,20 @@ body {
 
 .project-row.is-success {
   border-color: var(--ok-card-border);
+}
+
+/* 可提交态的推送主按钮：柔和琥珀半透明玻璃，和状态圆点呼应，不刺眼 */
+.btn-commit-ready {
+  border-color: var(--commit-btn-border);
+  background: var(--commit-btn-bg);
+  color: var(--commit-btn-fg);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.btn-commit-ready:hover:not(:disabled) {
+  background: var(--commit-btn-hover-bg);
+  border-color: var(--dirty-card-hover-border);
+  color: var(--commit-btn-fg);
 }
 
 @layer base {
