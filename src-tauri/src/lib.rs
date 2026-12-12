@@ -97,11 +97,17 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             macos_panel::reveal_dock,
             #[cfg(target_os = "macos")]
+            macos_panel::sync_panel_glass,
+            #[cfg(target_os = "macos")]
+            macos_panel::set_window_appearance,
+            #[cfg(target_os = "macos")]
             macos_panel::pick_project_directory,
             #[cfg(target_os = "macos")]
             macos_panel::get_toggle_shortcut,
             #[cfg(target_os = "macos")]
             macos_panel::set_toggle_shortcut,
+            #[cfg(target_os = "macos")]
+            macos_panel::quit_app,
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]
@@ -109,9 +115,6 @@ pub fn run() {
                 if let Err(e) = macos_panel::setup(app) {
                     eprintln!("Asurada: 边缘壳层 setup 失败 ({e})，尝试最后回退");
                     macos_panel::last_resort_show(app);
-                }
-                if let Err(e) = macos_panel::setup_tray(app) {
-                    eprintln!("Asurada: 菜单栏图标创建失败 ({e})");
                 }
             }
             if let Err(e) = commands::build_diff_window(app.handle()) {

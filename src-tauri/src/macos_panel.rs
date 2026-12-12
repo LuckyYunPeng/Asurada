@@ -1,11 +1,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use tauri::{
-    menu::{Menu, MenuItem},
-    tray::TrayIconBuilder,
-    App, AppHandle, Emitter, LogicalSize, Manager, WebviewWindow,
-};
+use tauri::{App, AppHandle, Emitter, LogicalSize, Manager, WebviewWindow};
 use tauri_nspanel::{
     tauri_panel, CollectionBehavior, ManagerExt, PanelLevel, StyleMask, WebviewWindowExt,
 };
@@ -39,10 +35,6 @@ const DOCK_EXPANDED: LogicalSize<f64> = LogicalSize::new(396.0, 600.0);
 fn result_cloud_band() -> f64 {
     *lock_dock(&RESULT_CLOUD_BAND)
 }
-
-const TRAY_SHOW_ID: &str = "tray-show-panel";
-const TRAY_COLLAPSE_ID: &str = "tray-collapse";
-const TRAY_QUIT_ID: &str = "tray-quit";
 
 tauri_panel! {
     panel!(AsuradaPanel {
@@ -332,6 +324,7 @@ pub fn apply_panel_open(app: &AppHandle, expanded: bool) -> Result<(), String> {
         set_dock_alpha(&window, 0.0)?;
     }
     if !expanded {
+        glass::hide_panel_glass();
         set_dock_alpha(&window, 1.0)?;
     }
     if expanded {
@@ -410,9 +403,9 @@ fn init_panel(app_handle: &AppHandle) -> Result<(), String> {
 
     // 在首次显示前先禁用系统拖动与平铺，避免窗口管理器在首帧将其当普通窗口接管。
     if let Ok(ns_window) = window.ns_window() {
-        outside_click::keep_off_system_drag(unsafe {
-            &*ns_window.cast::<objc2_app_kit::NSWindow>()
-        });
+        let ns_window = unsafe { &*ns_window.cast::<objc2_app_kit::NSWindow>() };
+        outside_click::keep_off_system_drag(ns_window);
+        glass::install_panel_glass(ns_window);
     }
 
     show_window_expanded(&window)?;
@@ -448,66 +441,13 @@ pub fn last_resort_show(app: &mut App) {
     }
 }
 
-pub fn setup_tray(app: &mut App) -> Result<(), String> {
-    let tray_accel = app
-        .path()
-        .app_data_dir()
-        .ok()
-        .map(|dir| crate::settings::load_toggle_panel_shortcut(&dir))
-        .unwrap_or_else(|| crate::settings::DEFAULT_TOGGLE_PANEL_SHORTCUT.to_string());
-    let show_item = MenuItem::with_id(
-        app,
-        TRAY_SHOW_ID,
-        "显示面板",
-        true,
-        Some(tray_accel.as_str()),
-    )
-    .map_err(|e| format!("无法创建菜单项: {e}"))?;
-    let collapse_item = MenuItem::with_id(
-        app,
-        TRAY_COLLAPSE_ID,
-        "收起",
-        true,
-        None::<&str>,
-    )
-    .map_err(|e| format!("无法创建菜单项: {e}"))?;
-    let quit_item = MenuItem::with_id(app, TRAY_QUIT_ID, "退出", true, None::<&str>)
-        .map_err(|e| format!("无法创建菜单项: {e}"))?;
-
-    let menu = Menu::with_items(app, &[&show_item, &collapse_item, &quit_item])
-        .map_err(|e| format!("无法创建托盘菜单: {e}"))?;
-
-    let icon = app
-        .default_window_icon()
-        .cloned()
-        .ok_or_else(|| "缺少应用图标".to_string())?;
-
-    TrayIconBuilder::with_id("asurada-tray")
-        .icon(icon)
-        .menu(&menu)
-        .show_menu_on_left_click(true)
-        .on_menu_event(move |app, event| {
-            match event.id.as_ref() {
-                TRAY_SHOW_ID => {
-                    let _ = apply_panel_open(app, true);
-                }
-                TRAY_COLLAPSE_ID => {
-                    let _ = apply_panel_open(app, false);
-                }
-                TRAY_QUIT_ID => {
-                    app.exit(0);
-                }
-                _ => {}
-            }
-        })
-        .build(app)
-        .map_err(|e| format!("无法创建菜单栏图标: {e}"))?;
-
-    Ok(())
+#[tauri::command]
+pub fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
 }
 
 pub fn setup(app: &mut App) -> Result<(), String> {
-    // 不进 Dock 和 Command+Tab，入口只留边缘 tag 与菜单栏图标；回退路径仍用 Regular 保证可见。
+    // 不进 Dock、Command+Tab 和顶部菜单栏，入口只留屏幕边缘 tag 与全局快捷键；回退路径仍用 Regular 保证可见。
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     load_dock_offset(app.handle());
     let ready = match init_panel(app.handle()) {
@@ -1373,4 +1313,238 @@ pub fn set_result_cloud(app: tauri::AppHandle, band: f64) -> Result<(), String> 
     place_dock_window(&window, false)?;
     outside_click::refresh_collapsed_cursor(&window);
     Ok(())
+}
+
+/// 同步主面板底层 macOS 原生毛玻璃（NSVisualEffectView）的精确位置、圆角与显隐。
+#[tauri::command]
+pub fn sync_panel_glass(
+    app: tauri::AppHandle,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    radius: f64,
+    visible: bool,
+) -> Result<(), String> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    glass::update_panel_glass(&window, x, y, width, height, radius, visible);
+    Ok(())
+}
+
+/// 将前端选择的亮/暗/跟随系统主题同步到 NSWindow.appearance，让原生毛玻璃材质一致切换。
+#[tauri::command]
+pub fn set_window_appearance(app: tauri::AppHandle, mode: String) -> Result<(), String> {
+    glass::set_appearance(&app, &mode);
+    Ok(())
+}
+
+/// 给 diff 独立窗口挂上全窗原生毛玻璃底层（顶栏与侧栏半透明穿透，代码区仍保持清晰实底）。
+pub fn attach_diff_glass(window: &WebviewWindow) {
+    glass::attach_diff_glass(window);
+}
+
+mod glass {
+    use super::{lock_dock, IS_PANEL_EXPANDED};
+    use dispatch2::DispatchQueue;
+    use objc2_app_kit::{
+        NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+        NSAutoresizingMaskOptions, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial,
+        NSVisualEffectState, NSVisualEffectView, NSWindow, NSWindowOrderingMode,
+    };
+    use std::sync::atomic::{AtomicPtr, Ordering};
+    use std::sync::Mutex;
+    use tauri::{AppHandle, Manager, WebviewWindow};
+    use tauri_nspanel::objc2::runtime::AnyObject;
+    use tauri_nspanel::objc2::{msg_send, MainThreadMarker, MainThreadOnly};
+    use tauri_nspanel::objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    static PANEL_GLASS: AtomicPtr<NSVisualEffectView> = AtomicPtr::new(std::ptr::null_mut());
+    static LAST_APPEARANCE: Mutex<String> = Mutex::new(String::new());
+
+    fn set_layer_corner_radius(view: &NSView, radius: f64) {
+        view.setWantsLayer(true);
+        let layer: *mut AnyObject = unsafe { msg_send![view, layer] };
+        if !layer.is_null() {
+            unsafe {
+                let _: () = msg_send![layer, setCornerRadius: radius];
+                let _: () = msg_send![layer, setMasksToBounds: true];
+            }
+        }
+    }
+
+    pub(super) fn install_panel_glass(window: &NSWindow) {
+        if !PANEL_GLASS.load(Ordering::SeqCst).is_null() {
+            return;
+        }
+        let Some(content) = window.contentView() else {
+            return;
+        };
+        let mtm = MainThreadMarker::from(window);
+        let view = NSVisualEffectView::initWithFrame(
+            NSVisualEffectView::alloc(mtm),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(0.0, 0.0)),
+        );
+        view.setMaterial(NSVisualEffectMaterial::Popover);
+        view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+        view.setState(NSVisualEffectState::Active);
+        view.setHidden(true);
+        set_layer_corner_radius(&view, 20.0);
+        content.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, None);
+        PANEL_GLASS.store(
+            tauri_nspanel::objc2::rc::Retained::as_ptr(&view) as *mut NSVisualEffectView,
+            Ordering::SeqCst,
+        );
+    }
+
+    pub(super) fn hide_panel_glass() {
+        let ptr = PANEL_GLASS.load(Ordering::SeqCst) as usize;
+        if ptr == 0 {
+            return;
+        }
+        let apply = move || {
+            let view = unsafe { &*(ptr as *const NSVisualEffectView) };
+            view.setHidden(true);
+        };
+        if MainThreadMarker::new().is_some() {
+            apply();
+        } else {
+            DispatchQueue::main().exec_async(apply);
+        }
+    }
+
+    pub(super) fn update_panel_glass(
+        window: &WebviewWindow,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        radius: f64,
+        visible: bool,
+    ) {
+        let Ok(ns_window) = window.ns_window() else {
+            return;
+        };
+        let ns_window = ns_window as usize;
+        let apply = move || {
+            let ns_window = unsafe { &*(ns_window as *const NSWindow) };
+            if PANEL_GLASS.load(Ordering::SeqCst).is_null() {
+                install_panel_glass(ns_window);
+            }
+            let ptr = PANEL_GLASS.load(Ordering::SeqCst);
+            if ptr.is_null() {
+                return;
+            }
+            let view = unsafe { &*ptr };
+            if !visible
+                || width < 1.0
+                || height < 1.0
+                || !IS_PANEL_EXPANDED.load(Ordering::SeqCst)
+            {
+                view.setHidden(true);
+                return;
+            }
+            let Some(content) = ns_window.contentView() else {
+                return;
+            };
+            let bounds = content.bounds();
+            let appkit_y = if content.isFlipped() {
+                y
+            } else {
+                bounds.size.height - y - height
+            };
+            // 内缩 1pt 严丝合缝藏在 CSS `.panel` 边框内，避免圆角外侧露出 1px 抗锯齿暗边。
+            let inset = 1.0;
+            let target = NSRect::new(
+                NSPoint::new((x + inset).round(), (appkit_y + inset).round()),
+                NSSize::new(
+                    (width - inset * 2.0).max(0.0).round(),
+                    (height - inset * 2.0).max(0.0).round(),
+                ),
+            );
+            let prev = view.frame();
+            let changed = (prev.origin.x - target.origin.x).abs() >= 0.5
+                || (prev.origin.y - target.origin.y).abs() >= 0.5
+                || (prev.size.width - target.size.width).abs() >= 0.5
+                || (prev.size.height - target.size.height).abs() >= 0.5;
+            if changed {
+                view.setFrame(target);
+            }
+            set_layer_corner_radius(view, (radius - inset).max(0.0));
+            if view.isHidden() {
+                view.setHidden(false);
+            }
+        };
+        if MainThreadMarker::new().is_some() {
+            apply();
+        } else {
+            DispatchQueue::main().exec_async(apply);
+        }
+    }
+
+    pub(super) fn attach_diff_glass(window: &WebviewWindow) {
+        let Ok(ns_window) = window.ns_window() else {
+            return;
+        };
+        let ns_window = ns_window as usize;
+        let mode = lock_dock(&LAST_APPEARANCE).clone();
+        let apply = move || {
+            let ns_window = unsafe { &*(ns_window as *const NSWindow) };
+            let Some(content) = ns_window.contentView() else {
+                return;
+            };
+            let mtm = MainThreadMarker::from(ns_window);
+            let view = NSVisualEffectView::initWithFrame(
+                NSVisualEffectView::alloc(mtm),
+                content.bounds(),
+            );
+            view.setMaterial(NSVisualEffectMaterial::Sidebar);
+            view.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+            view.setState(NSVisualEffectState::Active);
+            view.setAutoresizingMask(
+                NSAutoresizingMaskOptions::ViewWidthSizable
+                    | NSAutoresizingMaskOptions::ViewHeightSizable,
+            );
+            content.addSubview_positioned_relativeTo(&view, NSWindowOrderingMode::Below, None);
+            if !mode.is_empty() {
+                apply_appearance_to_window(ns_window, &mode);
+            }
+        };
+        if MainThreadMarker::new().is_some() {
+            apply();
+        } else {
+            DispatchQueue::main().exec_async(apply);
+        }
+    }
+
+    fn apply_appearance_to_window(window: &NSWindow, mode: &str) {
+        let appearance = match mode {
+            "dark" => unsafe { NSAppearance::appearanceNamed(NSAppearanceNameDarkAqua) },
+            "light" => unsafe { NSAppearance::appearanceNamed(NSAppearanceNameAqua) },
+            _ => None,
+        };
+        window.setAppearance(appearance.as_deref());
+    }
+
+    pub(super) fn set_appearance(app: &AppHandle, mode: &str) {
+        *lock_dock(&LAST_APPEARANCE) = mode.to_string();
+        let mode = mode.to_string();
+        let app = app.clone();
+        let apply = move || {
+            for label in ["main", crate::commands::DIFF_WINDOW_LABEL] {
+                if let Some(window) = app.get_webview_window(label) {
+                    if let Ok(ns_window) = window.ns_window() {
+                        let ns_window = unsafe { &*ns_window.cast::<NSWindow>() };
+                        apply_appearance_to_window(ns_window, &mode);
+                    }
+                }
+            }
+        };
+        if MainThreadMarker::new().is_some() {
+            apply();
+        } else {
+            DispatchQueue::main().exec_async(apply);
+        }
+    }
 }

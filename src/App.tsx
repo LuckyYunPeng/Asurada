@@ -9,6 +9,7 @@ import {
 import type { CSSProperties, ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { Menu } from "@tauri-apps/api/menu";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openPath } from "@tauri-apps/plugin-opener";
 import { getVersion } from "@tauri-apps/api/app";
@@ -41,6 +42,7 @@ import {
   Monitor,
   Moon,
   Plus,
+  Power,
   Search,
   Settings,
   Sun,
@@ -789,6 +791,7 @@ function App() {
     kind: ToastKind;
   } | null>(() => captureBoot?.toast ?? null);
   const cloudRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const bodyInnerRef = useRef<HTMLDivElement>(null);
   const [bodyHeight, setBodyHeight] = useState<number | null>(null);
   const [isBodyScrollable, setIsBodyScrollable] = useState(false);
@@ -1016,9 +1019,12 @@ function App() {
     }
   }, [runPreflight]);
 
+  // 环境初始化只在首次进入时跑一次；之后从设置重看引导退出时不再重复走选 Agent / 环境检查
+  const hasInitEnvRef = useRef(false);
   useEffect(() => {
     if (captureBoot) return;
-    if (introComplete && !inIntro) {
+    if (introComplete && !inIntro && !hasInitEnvRef.current) {
+      hasInitEnvRef.current = true;
       void loadAgentPick();
     }
   }, [introComplete, inIntro, loadAgentPick]);
@@ -1242,6 +1248,63 @@ function App() {
     };
   }, [panelOpen, loadError]);
 
+  // 把面板的实时布局框同步给底层原生 macOS NSVisualEffectView（仅纯几何同步，不触发 React 状态更新）
+  useLayoutEffect(() => {
+    if (captureBoot || !isTauri) {
+      return;
+    }
+    const panel = panelRef.current;
+    if (!panelOpen || isPanelClosing || !panel) {
+      void invoke("sync_panel_glass", {
+        x: 0,
+        y: 0,
+        width: 0,
+        height: 0,
+        radius: 20,
+        visible: false,
+      }).catch(() => {});
+      return;
+    }
+    let lastKey = "";
+    let rafId = 0;
+    const pushFrame = () => {
+      rafId = 0;
+      const x = panel.offsetLeft;
+      const y = panel.offsetTop;
+      const width = panel.offsetWidth;
+      const height = panel.offsetHeight;
+      const key = `${x},${y},${width},${height}`;
+      if (key === lastKey) {
+        return;
+      }
+      lastKey = key;
+      void invoke("sync_panel_glass", {
+        x,
+        y,
+        width,
+        height,
+        radius: 20,
+        visible: width > 0 && height > 0,
+      }).catch(() => {});
+    };
+    const schedule = () => {
+      if (!rafId) {
+        rafId = requestAnimationFrame(pushFrame);
+      }
+    };
+    const observer = new ResizeObserver(schedule);
+    observer.observe(panel);
+    window.addEventListener("resize", schedule);
+    pushFrame();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", schedule);
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+      }
+    };
+  }, [panelOpen, isPanelClosing, isPanelFromBottom]);
+
   useLayoutEffect(() => {
     const el = cloudRef.current;
     if (panelOpen || !el) {
@@ -1269,6 +1332,10 @@ function App() {
         if (shortcutRecordingRef.current) {
           return;
         }
+        if (introComplete && inIntro) {
+          setIntroStep(-1);
+          return;
+        }
         if (settingsOpen) {
           setSettingsOpen(false);
           return;
@@ -1278,7 +1345,7 @@ function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onCollapsePanel, settingsOpen]);
+  }, [onCollapsePanel, settingsOpen, introComplete, inIntro]);
 
   useEffect(() => {
     if (captureBoot || !isTauri) return;
@@ -1299,6 +1366,11 @@ function App() {
   }, [onCollapsePanel]);
 
   function finishIntro() {
+    if (introComplete) {
+      // 从设置里重看引导：直接退出引导，不重新走初始化流程
+      setIntroStep(-1);
+      return;
+    }
     try {
       localStorage.setItem(INTRO_STORAGE_KEY, "1");
     } catch {
@@ -1312,6 +1384,33 @@ function App() {
   function replayIntro() {
     setSettingsOpen(false);
     setIntroStep(0);
+  }
+
+  function onQuitApp() {
+    if (!isTauri) {
+      return;
+    }
+    void invoke("quit_app").catch((e) => console.error("退出应用失败", e));
+  }
+
+  async function onTagContextMenu(event: React.MouseEvent) {
+    event.preventDefault();
+    if (!isTauri) {
+      return;
+    }
+    try {
+      const msg = getMessages();
+      const menu = await Menu.new({
+        items: [
+          { text: msg.showPanel, action: () => onExpandPanel() },
+          { item: "Separator" },
+          { text: msg.quitApp, action: () => onQuitApp() },
+        ],
+      });
+      await menu.popup();
+    } catch (e) {
+      console.error("打开标签右键菜单失败", e);
+    }
   }
 
   /** 选目录期间面板失焦不能收起 */
@@ -1489,6 +1588,7 @@ function App() {
             aria-label="ASURADA"
             title="ASURADA"
             onClick={onExpandPanel}
+            onContextMenu={(event) => void onTagContextMenu(event)}
           >
           <span className={`tag-logo-wrap${isAnyRunning ? " is-running" : ""}`}>
             <img className="tag-logo" src={logoUrl} alt="" />
@@ -1504,6 +1604,7 @@ function App() {
 
       {panelOpen ? (
         <aside
+          ref={panelRef}
           className={`panel${isPanelFromBottom ? " panel--up" : ""}${
             isPanelClosing ? " panel--closing" : ""
           }`}
@@ -1626,6 +1727,7 @@ function App() {
             {inIntro ? (
               <IntroView
                 step={introStep}
+                isReplay={introComplete}
                 onSkip={finishIntro}
                 onNext={() =>
                   setIntroStep((s) =>
@@ -1681,6 +1783,14 @@ function App() {
                   <button type="button" className={SETTINGS_ROW_CLASS} onClick={replayIntro}>
                     <span>{t.viewIntro}</span>
                     <ChevronRight className="size-4 text-muted-foreground" aria-hidden />
+                  </button>
+                  <button
+                    type="button"
+                    className={`${SETTINGS_ROW_CLASS} text-destructive hover:bg-destructive/10`}
+                    onClick={onQuitApp}
+                  >
+                    <span>{t.quitApp}</span>
+                    <Power className="size-4" aria-hidden />
                   </button>
                 </SettingsGroup>
               </div>
@@ -1860,12 +1970,14 @@ function ScanView({
 
 function IntroView({
   step,
+  isReplay = false,
   onSkip,
   onNext,
   onStart,
   onGoTo,
 }: {
   step: number;
+  isReplay?: boolean;
   onSkip: () => void;
   onNext: () => void;
   onStart: () => void;
@@ -1913,11 +2025,13 @@ function IntroView({
         ))}
       </div>
       <div className="flex items-center justify-end gap-2">
-        <Button variant="ghost" className="text-muted-foreground" onClick={onSkip}>
-          {t.skip}
-        </Button>
+        {isReplay && isLast ? null : (
+          <Button variant="ghost" className="text-muted-foreground" onClick={onSkip}>
+            {t.skip}
+          </Button>
+        )}
         <Button onClick={isLast ? onStart : onNext}>
-          {isLast ? t.getStarted : t.next}
+          {isLast ? (isReplay ? t.done : t.getStarted) : t.next}
         </Button>
       </div>
     </div>

@@ -270,6 +270,7 @@ pub fn build_diff_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow,
         .visible(false);
     #[cfg(target_os = "macos")]
     let builder = builder
+        .transparent(true)
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
         .traffic_light_position(tauri::LogicalPosition::new(
@@ -279,6 +280,8 @@ pub fn build_diff_window(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow,
     let window = builder
         .build()
         .map_err(|e| format!("无法创建 diff 窗口: {e}"))?;
+    #[cfg(target_os = "macos")]
+    crate::macos_panel::attach_diff_glass(&window);
     remember_diff_window_size(app, &window);
     let win = window.clone();
     window.on_window_event(move |event| {

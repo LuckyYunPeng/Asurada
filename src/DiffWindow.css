@@ -1,13 +1,16 @@
 /* diff 独立窗口，复用 App.css 的变量；控件用 shadcn/ui。
    不要写 html/body 等全局样式，以免将来被主窗口引入时盖掉它的透明背景；全局设置在 DiffWindow.tsx 里用 JS 加 */
 .dw {
-  /* 固定铺满，文档本身不产生滚动 */
+  /* 固定铺满，文档本身不产生滚动；底层是 macOS 原生 NSVisualEffectView(Sidebar) */
   position: fixed;
   inset: 0;
-  background: var(--surface-2);
+  background: transparent;
   display: flex;
   flex-direction: column;
   color: var(--ink);
+  --dw-glass-bar: rgba(255, 255, 255, 0.46);
+  --dw-glass-side: rgba(255, 255, 255, 0.38);
+  --dw-canvas-bg: rgba(244, 245, 249, 0.88);
   /* 代码字体：打包的 Geist Mono；中文注释按字逐个回退到苹方。自定义属性会继承进 diff 库的 shadow DOM。
      字号和行高由 DiffWindow.tsx 按 ⌘+ / ⌘- 设置在 .dw 上，行高同时传给虚拟滚动的 metrics */
   --diffs-font-family: var(--font-code);
@@ -25,6 +28,9 @@
 }
 
 .dark .dw {
+  --dw-glass-bar: rgba(24, 25, 31, 0.48);
+  --dw-glass-side: rgba(22, 23, 29, 0.42);
+  --dw-canvas-bg: rgba(24, 25, 30, 0.88);
   --dw-code-bg: #1f1f23;
   /* 用实色：库会把这些底色再和代码底色混一次，半透明会被冲淡到几乎看不见 */
   --dw-add-bg: #233d30;
@@ -92,7 +98,7 @@
   /* 左侧给 macOS 红绿灯留位 */
   padding: 0 14px 0 92px;
   border-bottom: 1px solid var(--hairline);
-  background: var(--glass-panel);
+  background: var(--dw-glass-bar);
   box-shadow: inset 0 -1px 0 rgba(255, 255, 255, 0.04);
   flex-shrink: 0;
   user-select: none;
@@ -217,7 +223,7 @@
   flex-direction: column;
   flex-shrink: 0;
   border-right: 1px solid var(--hairline);
-  background: var(--glass-panel);
+  background: var(--dw-glass-side);
 }
 
 /* 侧栏内容跟代码一起缩放（--dw-zoom 由 ⌘+ / ⌘- 设置）；不缩放 .dw-side 本身，否则拖出来的侧栏宽度也会被放大 */
@@ -451,6 +457,7 @@ body.is-resizing * {
   flex: 1;
   min-width: 0;
   display: flex;
+  background: var(--dw-canvas-bg);
 }
 
 /* 悬浮毛玻璃分段胶囊，贴在代码区底部正中，克制不抢视觉 */
@@ -536,7 +543,7 @@ body.is-resizing * {
   z-index: 5;
   display: grid;
   place-items: center;
-  background: var(--surface-2);
+  background: var(--dw-canvas-bg);
 }
 
 .dw-loading .logo-idle,

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { emit, listen } from "@tauri-apps/api/event";
 
 export enum ThemeModeEnum {
@@ -20,6 +21,9 @@ function applyThemeMode(mode: ThemeModeEnum) {
   const isDark =
     mode === ThemeModeEnum.Dark || (mode === ThemeModeEnum.System && darkQuery.matches);
   document.documentElement.classList.toggle("dark", isDark);
+  if (isTauri) {
+    void invoke("set_window_appearance", { mode }).catch(() => {});
+  }
 }
 
 // 模块加载时就套上，避免首帧先亮后暗地闪一下

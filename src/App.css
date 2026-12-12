@@ -10,39 +10,45 @@
   --bg2: #fff8f1;
   --bg3: #eef9fc;
   --panel: rgba(255, 255, 255, 0.92);
-  --panel-border: rgba(15, 23, 42, 0.09);
+  --panel-border: rgba(15, 23, 42, 0.12);
+  /* 底层已挂 macOS 原生 NSVisualEffectView(Popover)，表面用柔和半透明染色 + 玻璃高光，保留桌面穿透毛玻璃质感 */
   --glass-panel: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.96) 0%,
-    rgba(247, 248, 252, 0.93) 100%
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(246, 248, 253, 0.46) 100%
+  );
+  --cloud-bg: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(247, 248, 252, 0.92) 100%
   );
   --glass-chrome: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.72) 0%,
-    rgba(255, 255, 255, 0.25) 100%
+    rgba(255, 255, 255, 0.42) 0%,
+    rgba(255, 255, 255, 0.12) 100%
   );
   --glass-card: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.92) 0%,
-    rgba(250, 251, 254, 0.84) 100%
+    rgba(255, 255, 255, 0.66) 0%,
+    rgba(255, 255, 255, 0.5) 100%
   );
   --glass-card-hover: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.98) 0%,
-    rgba(245, 247, 252, 0.95) 100%
+    rgba(255, 255, 255, 0.84) 0%,
+    rgba(250, 252, 255, 0.72) 100%
   );
-  --glass-rim: rgba(255, 255, 255, 0.92);
-  --glass-inset-bg: rgba(241, 243, 248, 0.72);
-  --glass-pill-bg: rgba(15, 23, 42, 0.045);
+  --glass-rim: rgba(255, 255, 255, 0.82);
+  --glass-inset-bg: rgba(255, 255, 255, 0.42);
+  --glass-pill-bg: rgba(15, 23, 42, 0.055);
   --dirty-card-bg: linear-gradient(
     180deg,
-    rgba(255, 252, 245, 0.96) 0%,
-    rgba(254, 247, 234, 0.88) 100%
+    rgba(255, 250, 238, 0.78) 0%,
+    rgba(254, 244, 224, 0.62) 100%
   );
-  --dirty-card-border: rgba(245, 158, 11, 0.28);
-  --dirty-card-hover-border: rgba(245, 158, 11, 0.48);
-  --err-card-border: rgba(214, 69, 69, 0.34);
-  --ok-card-border: rgba(24, 154, 88, 0.34);
+  --dirty-card-border: rgba(245, 158, 11, 0.34);
+  --dirty-card-hover-border: rgba(245, 158, 11, 0.54);
+  --err-card-border: rgba(214, 69, 69, 0.38);
+  --ok-card-border: rgba(24, 154, 88, 0.38);
   --ink: #1c1c21;
   --ink-2: #4b4b53;
   --ink-3: #85858d;
@@ -330,9 +336,7 @@ body {
   gap: 10px;
   padding: 10px 12px 11px 10px;
   border-radius: 16px;
-  background: var(--glass-panel);
-  backdrop-filter: blur(20px) saturate(140%);
-  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  background: var(--cloud-bg);
   border: 1px solid var(--panel-border);
   box-shadow:
     inset 0 1px 0 var(--glass-rim),
@@ -482,21 +486,20 @@ body {
   max-height: calc(100vh - 24px);
   border-radius: 20px;
   background: var(--glass-panel);
-  backdrop-filter: blur(24px) saturate(150%);
-  -webkit-backdrop-filter: blur(24px) saturate(150%);
   border: 1px solid var(--panel-border);
   box-shadow:
     inset 0 1px 0 var(--glass-rim),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.38),
     0 8px 18px rgba(15, 18, 34, 0.14),
     0 2px 6px rgba(15, 18, 34, 0.07);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  animation: panel-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  animation: panel-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .panel--closing {
-  animation: panel-out 0.22s ease-in forwards;
+  animation: panel-out 0.18s ease-in forwards;
 }
 
 /* 标签靠近屏幕底部时，面板从入口往上长，底边仍贴着标签 */
@@ -508,18 +511,16 @@ body {
 @keyframes panel-in {
   from {
     opacity: 0;
-    transform: translateX(28px);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 
 @keyframes panel-out {
   to {
     opacity: 0;
-    transform: translateX(28px);
+    transform: translateX(18px);
   }
 }
 
@@ -840,43 +841,48 @@ body {
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* 深色：柔和石墨毛玻璃 */
+/* 深色：柔和石墨真毛玻璃（底层由原生 NSVisualEffectView DarkAqua 提供穿透模糊） */
 .dark {
   color-scheme: dark;
-  --panel: rgba(28, 29, 34, 0.94);
-  --panel-border: rgba(255, 255, 255, 0.1);
+  --panel: rgba(28, 29, 34, 0.92);
+  --panel-border: rgba(255, 255, 255, 0.14);
   --glass-panel: linear-gradient(
     180deg,
-    rgba(33, 34, 41, 0.95) 0%,
-    rgba(24, 25, 30, 0.94) 100%
+    rgba(30, 32, 40, 0.56) 0%,
+    rgba(20, 21, 27, 0.48) 100%
+  );
+  --cloud-bg: linear-gradient(
+    180deg,
+    rgba(35, 36, 43, 0.95) 0%,
+    rgba(26, 27, 33, 0.94) 100%
   );
   --glass-chrome: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.045) 0%,
-    rgba(255, 255, 255, 0.01) 100%
+    rgba(255, 255, 255, 0.07) 0%,
+    rgba(255, 255, 255, 0.015) 100%
   );
   --glass-card: linear-gradient(
     180deg,
-    rgba(42, 43, 51, 0.78) 0%,
-    rgba(35, 36, 43, 0.72) 100%
+    rgba(255, 255, 255, 0.085) 0%,
+    rgba(255, 255, 255, 0.048) 100%
   );
   --glass-card-hover: linear-gradient(
     180deg,
-    rgba(50, 52, 61, 0.88) 0%,
-    rgba(42, 43, 51, 0.84) 100%
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.08) 100%
   );
-  --glass-rim: rgba(255, 255, 255, 0.11);
-  --glass-inset-bg: rgba(255, 255, 255, 0.045);
-  --glass-pill-bg: rgba(255, 255, 255, 0.065);
+  --glass-rim: rgba(255, 255, 255, 0.16);
+  --glass-inset-bg: rgba(0, 0, 0, 0.18);
+  --glass-pill-bg: rgba(255, 255, 255, 0.075);
   --dirty-card-bg: linear-gradient(
     180deg,
-    rgba(58, 49, 34, 0.56) 0%,
-    rgba(42, 39, 36, 0.74) 100%
+    rgba(245, 181, 68, 0.16) 0%,
+    rgba(245, 181, 68, 0.085) 100%
   );
-  --dirty-card-border: rgba(242, 181, 68, 0.3);
-  --dirty-card-hover-border: rgba(242, 181, 68, 0.52);
-  --err-card-border: rgba(242, 139, 130, 0.36);
-  --ok-card-border: rgba(111, 217, 155, 0.34);
+  --dirty-card-border: rgba(242, 181, 68, 0.36);
+  --dirty-card-hover-border: rgba(242, 181, 68, 0.58);
+  --err-card-border: rgba(242, 139, 130, 0.42);
+  --ok-card-border: rgba(111, 217, 155, 0.38);
   --ink: #ededf1;
   --ink-2: #b9b9c1;
   --ink-3: #8b8b94;
@@ -937,6 +943,7 @@ body {
 .dark .panel {
   box-shadow:
     inset 0 1px 0 var(--glass-rim),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.08),
     0 6px 14px rgba(0, 0, 0, 0.55),
     0 1px 3px rgba(0, 0, 0, 0.45);
 }
