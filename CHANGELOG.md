@@ -1,5 +1,17 @@
 # Changelog / 更新日志
 
+## v0.8.2（2026-12-15）
+
+### Fixes
+
+- Asurada now sets the upstream automatically when you first push a new branch. If a branch with the same name already has new commits on the remote, Asurada rebases your changes and retries the push. If conflicts occur, it cancels the rebase and keeps your local commit.
+- The main panel and diff window now tell you when a local commit succeeded but the push failed.
+
+### 修复
+
+- 新分支首次推送成功后会自动关联远端同名分支。如果远端同名分支已有新提交，Asurada 会自动拉取、变基并重新推送。遇到冲突时会撤销变基，保留本地提交。
+- 本地提交成功但推送失败时，主面板和差异窗口会明确提示「已提交，推送失败」。
+
 ## v0.8.1（2026-12-12）
 
 ### Fixes
