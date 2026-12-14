@@ -163,12 +163,18 @@ pub fn git_discard(project_path: &Path, paths: &[String]) -> Result<(), String> 
     Ok(())
 }
 
+#[derive(Debug)]
+pub enum CommitPushError {
+    Commit(String),
+    Push(String),
+}
+
 /// paths 为 None 时提交全部改动；有值时只提交这些路径（重命名要带上新旧两个），其余改动留在工作区
 pub fn git_add_commit_push(
     project_path: &Path,
     message: &str,
     paths: Option<&[String]>,
-) -> Result<String, String> {
+) -> Result<String, CommitPushError> {
     let commit = match paths {
         None => format!("git add -A && git commit -m {}", shell_escape(message)),
         Some(paths) => {
@@ -181,27 +187,43 @@ pub fn git_add_commit_push(
             )
         }
     };
-    // 只有远端有新提交导致的拒绝才 rebase 后重推；权限、hook 等其他拒绝直接报错，避免同一错误输出两遍。
-    // rebase 冲突则撤回，保持本地提交不变；--autostash 让没提交的改动不挡 rebase
-    let script = format!(
-        r#"{commit} || exit 1
-if out=$(git push 2>&1); then echo "$out" >&2; exit 0; fi
+    let committed = run_git_script(project_path, &commit).map_err(CommitPushError::Commit)?;
+    // 首推被拒时还没有上游，拉取和重推都要显式指定同名分支。
+    let pushed = run_git_script(project_path, r#"
+branch=$(git branch --show-current) || exit 1
+if [ -n "$branch" ] && ! git config --get "branch.$branch.merge" >/dev/null; then
+    remote=$(git config --get "branch.$branch.pushRemote" ||
+             git config --get remote.pushDefault ||
+             git config --get "branch.$branch.remote" || echo origin)
+    set -- "$remote" "refs/heads/$branch"
+fi
+push_branch() {
+    if [ "$#" -gt 0 ]; then
+        git push -u -- "$@"
+    else
+        git push
+    fi
+}
+if out=$(LC_ALL=C push_branch "$@" 2>&1); then echo "$out" >&2; exit 0; fi
 case "$out" in
   *"fetch first"*|*non-fast-forward*) ;;
   *) echo "$out" >&2; exit 1 ;;
 esac
-if ! git pull --rebase --autostash; then
+if ! git pull --rebase --autostash -- "$@"; then
   if git rev-parse -q --verify REBASE_HEAD >/dev/null; then
     git rebase --abort
     echo "远端有更新且与本地冲突，已取消 rebase，请手动处理" >&2
   fi
   exit 1
 fi
-git push"#
-    );
+push_branch "$@"
+"#).map_err(CommitPushError::Push)?;
+    Ok(format!("{committed}\n{pushed}"))
+}
 
+fn run_git_script(project_path: &Path, script: &str) -> Result<String, String> {
     let output = Command::new("sh")
-        .args(["-c", &script])
+        .args(["-c", script])
         .current_dir(project_path)
         .output()
         .map_err(|e| format!("无法执行 git 流程: {e}"))?;
@@ -290,6 +312,30 @@ mod tests {
     }
 
     #[test]
+    fn first_push_sets_upstream() {
+        let (root, a) = setup("first", "b.txt");
+        git(&a, &["checkout", "--no-track", "-b", "feat/list"]);
+        fs::write(a.join("a.txt"), "from a").unwrap();
+        git_add_commit_push(&a, "a", None).unwrap();
+        let out = git_output(&a, &["rev-parse", "--abbrev-ref", "@{u}"]).unwrap();
+        assert_eq!(out.stdout, b"origin/feat/list\n");
+        git(&root.join("remote.git"), &["cat-file", "-e", "feat/list:a.txt"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn first_push_rebases_onto_existing_remote_branch() {
+        let (root, a) = setup("first-retry", "b.txt");
+        git(&a, &["branch", "--unset-upstream"]);
+        fs::write(a.join("a.txt"), "from a").unwrap();
+        git_add_commit_push(&a, "a", None).unwrap();
+        assert!(a.join("b.txt").exists());
+        git(&a, &["rev-parse", "--verify", "@{u}"]);
+        git(&root.join("remote.git"), &["cat-file", "-e", "main:a.txt"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn push_rejected_then_rebase_and_retry() {
         let (root, a) = setup("retry", "b.txt");
         fs::write(a.join("a.txt"), "from a").unwrap();
@@ -362,6 +408,7 @@ mod tests {
         git(&a, &["pull", "-q", "--rebase"]);
         fs::write(a.join("a.txt"), "from a").unwrap();
         let err = git_add_commit_push(&a, "a", None).unwrap_err();
+        let CommitPushError::Push(err) = err else { panic!("{err:?}") };
         assert_eq!(err.matches("denied-by-hook").count(), 1, "{err}");
         fs::remove_dir_all(root).unwrap();
     }
@@ -371,6 +418,7 @@ mod tests {
         let (root, a) = setup("conflict", "base.txt");
         fs::write(a.join("base.txt"), "from a").unwrap();
         let err = git_add_commit_push(&a, "a", None).unwrap_err();
+        let CommitPushError::Push(err) = err else { panic!("{err:?}") };
         assert!(err.contains("已取消 rebase"), "{err}");
         assert!(!a.join(".git/rebase-merge").exists());
         fs::remove_dir_all(root).unwrap();

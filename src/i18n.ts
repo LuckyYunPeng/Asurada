@@ -138,6 +138,7 @@ const zh = {
   pushed: "已推送",
   failed: "失败",
   commitFailed: "提交失败",
+  pushFailed: "已提交，推送失败",
   uncommitted: "有未提交变更",
   noChanges: "暂无变更",
   // 差异窗口
@@ -340,6 +341,7 @@ const en: TMessages = {
   pushed: "Pushed",
   failed: "Failed",
   commitFailed: "Commit failed",
+  pushFailed: "Committed locally, push failed",
   uncommitted: "Uncommitted changes",
   noChanges: "No changes",
   diffTitle: (name) => `Changes in ${name}`,

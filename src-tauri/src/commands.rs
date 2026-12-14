@@ -1,5 +1,5 @@
 use crate::git::{
-    git_add_commit_push, git_current_branch, git_discard, git_updated_at, git_is_clean, git_pull, git_last_commit_subject, git_working_diff,
+    CommitPushError, git_add_commit_push, git_current_branch, git_discard, git_updated_at, git_is_clean, git_pull, git_last_commit_subject, git_working_diff,
 };
 use crate::preflight::{self, PreflightResult};
 use crate::agents::{self, AgentInfo};
@@ -681,7 +681,18 @@ fn commit_push(
         Some(message) => message,
         None => agents::run_agent(spec, model.as_deref(), &prompt, agents::COMMIT_TIMEOUT)?,
     };
-    let push_output = git_add_commit_push(&path, &commit_message, paths)?;
+    let push_output = match git_add_commit_push(&path, &commit_message, paths) {
+        Ok(output) => output,
+        Err(CommitPushError::Commit(error)) => return Err(error),
+        Err(CommitPushError::Push(error)) => {
+            return Ok(CommitPushResult {
+                success: false,
+                commit_message: Some(commit_message),
+                push_output: String::new(),
+                error: Some(error),
+            });
+        }
+    };
 
     Ok(CommitPushResult {
         success: true,

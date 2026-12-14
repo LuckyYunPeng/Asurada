@@ -658,7 +658,8 @@ function DiffView({ projectId }: { projectId: string }) {
         setUncheckedNames(new Set());
         showToast("ok", getMessages().pushed, payload.result.commitMessage ?? undefined);
       } else {
-        showToast("err", getMessages().commitFailed, payload.result?.error ?? undefined);
+        const t = getMessages();
+        showToast("err", payload.result?.commitMessage ? t.pushFailed : t.commitFailed, payload.result?.error ?? undefined);
       }
       void fetchDiff();
     }).then((stop) => {

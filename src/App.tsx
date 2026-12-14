@@ -1327,7 +1327,7 @@ function App() {
     setToast(
       isSuccess
         ? { title: t.pushed, message, kind: "ok" }
-        : { title: t.failed, message, kind: "err" },
+        : { title: result?.commitMessage ? t.pushFailed : t.failed, message, kind: "err" },
     );
     setRows((prev) =>
       prev.map((r) =>
@@ -1335,7 +1335,9 @@ function App() {
           ? {
               project: refreshed ?? r.project,
               uiState: isSuccess ? "success" : "failure",
-              resultSummary: isSuccess ? `${t.pushed} · ${message}` : message,
+              resultSummary: result?.commitMessage
+                ? `${isSuccess ? t.pushed : t.pushFailed} · ${message}`
+                : message,
             }
           : r,
       ),

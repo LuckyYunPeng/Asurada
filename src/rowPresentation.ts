@@ -25,7 +25,9 @@ export function getRowPresentation(row: ProjectRowState, t: TMessages): {
     const summary = row.resultSummary ?? t.commitFailed;
     return {
       kind: "err",
-      statusText: summary.startsWith(t.failed) ? summary : `${t.failed} · ${summary}`,
+      statusText: summary.startsWith(t.failed) || summary.startsWith(t.pushFailed)
+        ? summary
+        : `${t.failed} · ${summary}`,
       btnDisabled: project.gitClean,
       btnBusy: false,
       btnTitle: project.gitClean ? t.noChanges : undefined,
