@@ -7,7 +7,9 @@
 <meta name="description" content="Asurada 是停靠在 macOS 屏幕边缘的免费开源小工具：滤掉测试等噪音，只 Review AI 改动里的关键代码，看完一键生成提交信息并推送，多项目切换也顺滑。">
 <link rel="icon" href="./assets/logo.webp" type="image/webp">
 <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
-<meta name="theme-color" content="#e6d9bf">
+<link rel="preload" href="./assets/desk-bg.jpg" as="image">
+<link rel="preload" href="./assets/linen-tile.jpg" as="image">
+<meta name="theme-color" content="#e8d7b5">
 <!-- 语言靠 ?lang= 切换（见底部脚本）；不带参数时按浏览器语言 -->
 <link rel="canonical" href="https://asurada-4yq.pages.dev/">
 <link rel="alternate" hreflang="zh-CN" href="https://asurada-4yq.pages.dev/?lang=zh">
@@ -77,14 +79,14 @@
 <link rel="preload" href="./assets/fonts/ef295152d9a2.woff2" as="font" type="font/woff2" crossorigin>
 <!-- fonts:end -->
 <style>
-  /* 信纸风格：暖纸底色、墨色文字、火漆红点缀，不用渐变和发光 */
+  /* 暖亚麻桌布 + 毛边旧信纸 + 火漆红点缀，同色温无渐变和发光 */
   :root {
-    --paper: #e6d9bf; /* 信封色 */
+    --paper: #e8d7b5; /* 与毛边信纸同色相（Hue 40°）的暖亚麻底色 */
     --sheet: #fffaf3;
     --ink: #1c1612;
     --note: #2a2420;
     --muted: #5a5048;
-    --line: #d4c3a3;
+    --line: #d3c09b;
     --wax: #7f2d24;
     --radius: 1.25rem;
     /* 对齐 someonewrote：标题 Source Serif 4，正文 Atkinson Hyperlegible；中文标题用思源宋体接住，保持信笺感 */
@@ -94,7 +96,7 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html { scroll-behavior: smooth; }
   body {
-    background: var(--paper);
+    background: var(--paper) url(./assets/linen-tile.jpg) top left / 420px 420px repeat;
     color: var(--ink);
     font-family: var(--sans);
     font-size: 19px;
@@ -118,7 +120,12 @@
     border-bottom: 1px solid transparent;
     transition: background .3s, border-color .3s;
   }
-  nav.is-scrolled { background: rgba(230, 217, 191, .94); border-bottom-color: var(--line); }
+  nav.is-scrolled {
+    background: rgba(232, 215, 181, .9);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    border-bottom-color: var(--line);
+  }
   .brand { display: flex; align-items: center; gap: 10px; font-size: 22px; letter-spacing: .02em; }
   .brand img { width: 30px; height: 30px; border-radius: 8px; }
   nav .links { display: flex; gap: 28px; color: var(--muted); font-size: 15px; align-items: center; }
@@ -140,18 +147,44 @@
   }
   .btn.primary { background: var(--wax); color: var(--sheet); }
   .btn.primary:hover { background: #6a241d; border-color: #6a241d; }
-  .btn.ghost { background: var(--paper); color: var(--wax); }
+  .btn.ghost { background: rgba(255, 250, 243, .38); color: var(--wax); }
   .btn.ghost:hover { background: var(--sheet); text-decoration: underline; text-underline-offset: 4px; }
   .btn.small { padding: 0 14px; height: 30px; font-size: 13px; border-radius: 999px; }
 
-  /* Hero */
+  /* Hero：首屏叠一层带午后树影的同源亚麻实拍光影，底部透明羽化无缝接入全页亚麻桌布 */
   .hero {
+    position: relative;
     padding: 0 24px 80px;
     display: flex; flex-direction: column; align-items: center; text-align: center;
+    isolation: isolate;
+  }
+  .hero::before {
+    content: "";
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: min(102vh, 940px); height: min(102svh, 940px);
+    z-index: -1;
+    pointer-events: none;
+    background: url(./assets/desk-bg.jpg) center center / cover no-repeat;
+    mask-image: linear-gradient(to bottom, #000 0%, #000 56%, rgba(0, 0, 0, .55) 78%, transparent 100%);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 56%, rgba(0, 0, 0, .55) 78%, transparent 100%);
   }
   .hero-intro {
-    min-height: 100vh; min-height: 100svh; padding: 100px 0 60px;
+    min-height: calc(100vh - 88px); min-height: calc(100svh - 88px);
+    padding: 86px 0 20px;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  .scroll-cue {
+    margin-top: 22px;
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 13.5px; color: var(--muted); letter-spacing: .02em;
+    transition: color .2s ease;
+  }
+  .scroll-cue:hover { color: var(--wax); }
+  .scroll-cue .arrow { display: inline-block; animation: cue-bob 2.2s ease-in-out infinite; }
+  @keyframes cue-bob {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(3px); }
   }
   h1 {
     margin-top: 28px; max-width: 15em; font-size: clamp(40px, 6vw, 72px); line-height: 1.12; letter-spacing: -.01em;
@@ -178,22 +211,19 @@
   }
   @keyframes underline { from { transform: scaleX(0); } }
 
-  /* Hero 截图舞台 */
+  /* Hero 截图舞台：首屏底沿自然露头，滚入视口时开始播放演示动画 */
   .stage {
-    position: relative; width: min(1200px, 100%);
-    transform: scale(var(--zoom, 1)); transform-origin: center top; will-change: transform;
+    position: relative; width: min(1160px, 100%); margin-top: 8px;
+    transform: scale(var(--zoom, .94)); transform-origin: center top; will-change: transform;
   }
   .stage .screen {
     position: relative; overflow: hidden;
     border-radius: var(--radius); border: 2px solid var(--line); background: var(--sheet); padding: 10px;
-    box-shadow: 0 30px 60px -30px rgba(28, 22, 18, .35);
+    box-shadow: 0 30px 60px -28px rgba(28, 22, 18, .38);
   }
   .stage .screen > .desk { border-radius: 12px; }
-  .stage:not(.is-playing) .screen { opacity: 0; transform: translateY(60px) scale(.96); }
   .stage:not(.is-playing) .panel, .stage:not(.is-playing) .hotkey, .stage:not(.is-playing) .hotkey kbd { animation-play-state: paused; }
-  .stage.is-playing .screen { animation: tilt-in 1.2s cubic-bezier(.2, .8, .2, 1) backwards; }
   .stage .desk { display: block; width: 100%; }
-  @keyframes tilt-in { from { opacity: 0; transform: translateY(60px) scale(.96); } }
   .stage { --demo: 8s; --demo-delay: 1s; }
   .stage .panel {
     position: absolute; right: 3%; top: 8%; width: 25%;
@@ -360,25 +390,25 @@
   footer { padding: 32px 24px 40px; text-align: center; color: var(--muted); font-size: 14px; }
   footer::before { content: ""; display: block; width: min(1100px, 100%); margin: 0 auto 32px; border-top: 4px double var(--ink); }
 
-  /* 纸张颗粒：整页叠一层很淡的噪点 */
+  /* 纸张颗粒：全页已有真亚麻纹理，噪点收轻仅作细微纸墨融合 */
   body::before {
-    content: ""; position: fixed; inset: 0; z-index: 100; pointer-events: none; opacity: .35; mix-blend-mode: multiply;
+    content: ""; position: fixed; inset: 0; z-index: 100; pointer-events: none; opacity: .16; mix-blend-mode: multiply;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .36 0 0 0 0 .25 0 0 0 .35 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
   /* 信纸：生成的毛边旧纸图，用 border-image 九宫格拉伸，四边毛边不会随尺寸变形 */
   .letter {
-    position: relative; width: min(860px, 100%); padding: 64px clamp(28px, 6vw, 76px) 56px;
+    position: relative; width: min(820px, 100%); padding: 56px clamp(28px, 5.5vw, 70px) 48px;
     text-align: left;
     border: 40px solid transparent; border-image: url(./assets/paper.webp) 60 fill / 40px / 0 stretch;
-    filter: drop-shadow(0 14px 20px rgba(70, 48, 22, .22));
+    filter: drop-shadow(10px 18px 24px rgba(58, 38, 16, .28));
   }
   .hero-intro { width: 100%; }
   .hero .letter { rotate: -.6deg; }
   .hero .letter .cta { justify-content: flex-start; }
-  .hero .letter h1 { margin-top: 0; font-size: clamp(34px, 5vw, 60px); max-width: 12em; }
+  .hero .letter h1 { margin-top: 0; font-size: clamp(34px, 4.8vw, 58px); max-width: 12em; }
   .hero .seal { position: absolute; right: 56px; bottom: -34px; width: 92px; rotate: -12deg; }
-  .seal { filter: drop-shadow(0 5px 5px rgba(60, 20, 18, .35)); }
+  .seal { filter: drop-shadow(4px 6px 6px rgba(60, 20, 18, .38)); }
 
   /* 卡片、题记也带横线 */
   .card, .manifesto {
@@ -405,6 +435,7 @@
     .feature.rev .text { order: 0; }
     nav { padding: 12px 18px; }
     .hero { padding: 0 20px 40px; }
+    .hero-intro { min-height: auto; padding: 84px 0 24px; }
     h1 { font-size: 34px; }
     .sub { font-size: 17px; }
     .letter { padding: 44px 22px 40px; }
@@ -449,9 +480,10 @@
     </div>
     <p class="req" data-i18n="ctaArch">Apple Silicon 与 Intel</p>
    </article>
+   <a class="scroll-cue" href="#stage"><span class="arrow" aria-hidden="true">↓</span><span data-i18n="scrollCue">往下看它如何停靠在屏幕边缘</span></a>
   </div>
 
-  <div class="stage">
+  <div class="stage" id="stage">
     <div class="glow"></div>
     <div class="screen">
       <img class="desk" src="./assets/desktop.jpg" alt="Asurada 平时停靠在屏幕边缘的小标签" data-i18n-alt="altDesk">
@@ -577,6 +609,7 @@
     navWhy: 'Why',
     navFeatures: 'Features',
     navDownload: 'Download',
+    scrollCue: 'Scroll to see how it docks at the screen edge',
     note: 'I believe that one day agents will write the code, review it, and ship everything on their own. But for now, I still need to know every turn the code takes, until the day my hands leave the keyboard and my change of role is complete.',
     sign: '— Yours, Asurada',
     heroTitle: 'AI writes the code,<br><span class="grad-text">but you still need to understand your project</span>',
@@ -753,12 +786,12 @@
   }, { threshold: .3 });
   stageObserver.observe(stage);
 
-  // 电脑屏幕随滚动放大：顶部进入视口底部时 0.8，滚到视口上 1/4 时 1.08
+  // 电脑屏幕随滚动放大：首屏底沿自然露头（0.94），滚到视口上 1/4 时放大到 1.04
   const isReducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   function onScrollZoom() {
     const top = stage.offsetTop - scrollY;
     const progress = Math.min(1, Math.max(0, (innerHeight - top) / (innerHeight * .75)));
-    stage.style.setProperty('--zoom', (0.8 + progress * 0.28).toFixed(3));
+    stage.style.setProperty('--zoom', (0.94 + progress * 0.1).toFixed(3));
   }
   if (!isReducedMotion) {
     addEventListener('scroll', onScrollZoom, { passive: true });
