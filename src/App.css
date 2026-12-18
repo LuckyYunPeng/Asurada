@@ -1077,3 +1077,6 @@ body {
     @apply font-sans;
   }
 }
+.model-option {
+  @apply flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 hover:bg-accent focus-visible:bg-accent focus-visible:outline-none;
+}

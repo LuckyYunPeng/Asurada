@@ -27,6 +27,7 @@ import {
 import { dismissToast, showToast, TOAST_DURATION_MS, type ToastKind } from "./Toast";
 import { Toaster } from "@/components/ui/sonner";
 import {
+  ChevronDown,
   ChevronLeft,
   ArrowUpDown,
   Check,
@@ -50,6 +51,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
+import { Popover } from "radix-ui";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Kbd } from "@/components/ui/kbd";
@@ -419,8 +421,105 @@ async function saveAgentModel(id: string, model: string | null) {
   await invoke("set_agent_model", { id, model });
 }
 
-const MODEL_DEFAULT_VALUE = "__default__";
-const MODEL_CUSTOM_VALUE = "__custom__";
+function ModelPicker({
+  models, savedModel, isLoading, isCustomEditing, onSelect, onCustom,
+}: {
+  models: string[];
+  savedModel: string;
+  isLoading: boolean;
+  isCustomEditing: boolean;
+  onSelect: (model: string | null) => void;
+  onCustom: () => void;
+}) {
+  const { t } = useLanguage();
+  const [query, setQuery] = useState("");
+  const firstMatchRef = useRef<HTMLButtonElement>(null);
+  const terms = query.toLowerCase().trim().split(/\s+/);
+  const options = savedModel && !models.includes(savedModel) ? [savedModel, ...models] : models;
+  const matches = options.filter((model) => terms.every((term) => model.toLowerCase().includes(term)));
+
+  return (
+    <Popover.Root onOpenChange={() => setQuery("")}>
+      <Popover.Trigger
+        aria-label={t.model}
+        className="flex h-7 max-w-[186px] min-w-36 items-center justify-between gap-1.5 rounded-lg border border-input pr-2 pl-2.5 text-xs dark:bg-input/30"
+      >
+        <span className="truncate">{isCustomEditing ? t.modelCustom : savedModel || t.modelDefault}</span>
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground" />
+      </Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Content
+          align="end"
+          sideOffset={4}
+          collisionPadding={6}
+          aria-label={t.model}
+          className="z-50 flex max-h-[min(16rem,var(--radix-popover-content-available-height))] w-[260px] flex-col rounded-lg border bg-popover p-1 text-xs text-popover-foreground shadow-md"
+          onEscapeKeyDown={(event) => event.stopPropagation()}
+          onCloseAutoFocus={(event) => {
+            if (isCustomEditing) {
+              event.preventDefault();
+            }
+          }}
+          onKeyDown={(event) => {
+            if (event.key !== "ArrowDown" && event.key !== "ArrowUp") {
+              return;
+            }
+            event.preventDefault();
+            const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("input, button"));
+            const index = items.indexOf(event.target as HTMLElement);
+            items[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+          }}
+        >
+          <label className="flex h-8 shrink-0 items-center gap-2 border-b px-2">
+            <Search className="size-3.5 text-muted-foreground" />
+            <input
+              className="min-w-0 flex-1 bg-transparent outline-none"
+              aria-label={t.searchModels}
+              placeholder={t.searchModels}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing && query.trim()) {
+                  firstMatchRef.current?.click();
+                }
+              }}
+            />
+          </label>
+          <div key={query} className="min-h-0 overflow-y-auto">
+            {!query.trim() ? (
+              <Popover.Close className="model-option" onClick={() => onSelect(null)}>
+                {t.modelDefault}
+                {!savedModel && !isCustomEditing ? <Check className="size-3.5" /> : null}
+              </Popover.Close>
+            ) : null}
+            {matches.map((model, index) => (
+              <Popover.Close
+                key={model}
+                ref={index === 0 ? firstMatchRef : undefined}
+                className="model-option"
+                onClick={() => onSelect(model)}
+              >
+                <span className="text-left break-all">{model}</span>
+                {savedModel === model && !isCustomEditing ? <Check className="size-3.5 shrink-0" /> : null}
+              </Popover.Close>
+            ))}
+            {isLoading ? (
+              <div className="flex items-center gap-1.5 px-2 py-1.5 text-muted-foreground">
+                <Loader2 className="size-3 animate-spin" />
+                {t.loading}
+              </div>
+            ) : query.trim() && !matches.length ? (
+              <div role="status" className="px-2 py-1.5 text-muted-foreground">{t.noMatchingModels}</div>
+            ) : null}
+          </div>
+          <Popover.Close className="model-option shrink-0 border-t" onClick={onCustom}>
+            {t.modelCustom}
+          </Popover.Close>
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
 
 function SettingsAgentRow({ active, skipInvoke }: { active: boolean; skipInvoke?: boolean }) {
   const [list, setList] = useState<IAgentList | null>(null);
@@ -519,19 +618,6 @@ function SettingsAgentRow({ active, skipInvoke }: { active: boolean; skipInvoke?
     }
   }
 
-  function onSelectModel(value: string) {
-    if (value === MODEL_DEFAULT_VALUE) {
-      void commitModel(null);
-      return;
-    }
-    if (value === MODEL_CUSTOM_VALUE) {
-      setCustomDraft(savedModel);
-      setIsCustomEditing(true);
-      return;
-    }
-    void commitModel(value);
-  }
-
   async function onTestAgent() {
     if (!currentAgent) {
       return;
@@ -555,13 +641,6 @@ function SettingsAgentRow({ active, skipInvoke }: { active: boolean; skipInvoke?
     }
     setIsTesting(false);
   }
-
-  const isSavedInOptions = !!savedModel && availableModels.includes(savedModel);
-  const selectValue = isCustomEditing
-    ? MODEL_CUSTOM_VALUE
-    : savedModel
-      ? savedModel
-      : MODEL_DEFAULT_VALUE;
 
   return (
     <>
@@ -595,35 +674,18 @@ function SettingsAgentRow({ active, skipInvoke }: { active: boolean; skipInvoke?
                 </TooltipContent>
               </Tooltip>
             </span>
-            <Select value={selectValue} onValueChange={onSelectModel}>
-              <SelectTrigger
-                size="sm"
-                className="max-w-[186px] min-w-36 text-xs"
-                aria-label={t.modelTip}
-              >
-                <span className="truncate">
-                  <SelectValue />
-                </span>
-              </SelectTrigger>
-              <SelectContent position="popper" align="end" className="max-h-60 max-w-[260px]">
-                <SelectItem value={MODEL_DEFAULT_VALUE}>{t.modelDefault}</SelectItem>
-                {savedModel && !isSavedInOptions ? (
-                  <SelectItem value={savedModel}>{savedModel}</SelectItem>
-                ) : null}
-                {availableModels.map((m) => (
-                  <SelectItem key={m} value={m}>
-                    {m}
-                  </SelectItem>
-                ))}
-                {isLoadingModels ? (
-                  <div className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-muted-foreground">
-                    <Loader2 className="size-3 animate-spin" />
-                    {t.loading}
-                  </div>
-                ) : null}
-                <SelectItem value={MODEL_CUSTOM_VALUE}>{t.modelCustom}</SelectItem>
-              </SelectContent>
-            </Select>
+            <ModelPicker
+              key={currentAgent}
+              models={availableModels}
+              savedModel={savedModel}
+              isLoading={isLoadingModels}
+              isCustomEditing={isCustomEditing}
+              onSelect={commitModel}
+              onCustom={() => {
+                setCustomDraft(savedModel);
+                setIsCustomEditing(true);
+              }}
+            />
           </div>
           {isCustomEditing ? (
             <div className="flex items-center gap-1.5">
