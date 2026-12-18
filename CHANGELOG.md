@@ -1,5 +1,17 @@
 # Changelog / 更新日志
 
+## v0.8.3（2026-12-18）
+
+### Features
+
+- Search by provider or model name in Settings. Combine keywords such as `glm flash` in any order. Search ignores case.
+- Use the arrow keys to navigate results, Enter to select a model, or Esc to close the list.
+
+### 新功能
+
+- 在设置中选择模型时，可以搜索渠道名或模型名。支持用空格组合多个关键词，例如 `glm flash`，不区分大小写和顺序。
+- 支持用方向键浏览结果，按 Enter 选择模型，按 Esc 关闭列表。
+
 ## v0.8.2（2026-12-15）
 
 ### Fixes
